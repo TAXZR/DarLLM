@@ -1,0 +1,19 @@
+{
+  "id": "file_info",
+  "name": "File Information",
+  "description": "Inspect basic metadata about a file or folder without modifying it.",
+  "category": "Files",
+  "module": "app.skills.builtin.file_info",
+  "function": "run",
+  "permission": "safe",
+  "enabled": true,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "File path"
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+<!-- Made by scripts/icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="256" android:viewportHeight="256">
+    <group android:scaleX="0.52" android:scaleY="0.52" android:translateX="61.44" android:translateY="61.44">
+        <path android:fillColor="#14293f"
+            android:pathData="M176 58C222 84 246 126 236 168C230 186 214 190 196 188L146 182L160 156C176 160 194 162 204 156C200 130 184 108 156 92Z" />
+        <path android:fillColor="#e2553d"
+            android:pathData="M104 52L144 28C138 84 136 136 142 182L112 194C117 144 118 96 104 52Z" />
+        <path android:fillColor="#14293f"
+            android:pathData="M62 118L100 96C112 150 92 206 14 222C48 200 74 170 62 118Z" />
+    </group>
+</vector>

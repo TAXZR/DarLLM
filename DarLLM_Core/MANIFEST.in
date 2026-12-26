@@ -1,0 +1,15 @@
+include README.md
+include requirements-core.txt
+include config.example.env
+recursive-include app/core *.py
+recursive-include app/core_service *.py
+recursive-include app/edit *.py
+recursive-include app/media *.py
+recursive-include app/plugins *.py
+recursive-include app/providers *.py
+recursive-include app/services *.py
+recursive-include app/skills *.py *.json
+recursive-include app/resources *.py *.md *.json
+prune tests
+prune app/ui
+prune app/engines

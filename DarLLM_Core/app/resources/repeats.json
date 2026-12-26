@@ -1,0 +1,31 @@
+{
+  "about": "What the model is told when a question comes again. Used by app/core/repeats.py and by the phone's repeats.rs. Letters are compared without vowel marks and with one form of alef, yeh and teh marbuta.",
+  "reach": 3,
+  "longest": 8,
+  "words": {
+    "plain": "كمل اكمل تابع استمر واصل التالي غيره غيرها ثاني ثانيه بعد نعم ايه اي لا اوك اوكي تمام طيب زين حلو ممتاز ماشي خلاص شكرا مشكور تسلم يعطيك العافيه هلا مرحبا اهلا السلام عليكم كيف حالك هههه continue go on next another again yes no ok okay thanks thank you hi hello great good cool",
+    "question": "وش ايش شنو ماذا ما هل كم كيف ليش لماذا وين اين متى مين منو من ماهو ماهي what which who whom when where why how is are do does did can could",
+    "new": "نكته نكت فكره افكار قصه قصص لغز الغاز حكمه اقترح اقتراح اقتراحات joke jokes idea ideas story stories riddle suggest suggestion suggestions",
+    "tell": "وضح وضحها وضحه اشرح اشرحها اشرحه اوصف اوصفها اوصفه تكلم قول زيد زيدني عطني ابي ابغى explain tell describe say elaborate give want know",
+    "more": "اكثر زياده زود more further",
+    "not": "لا بلا بدون مو don dont stop without",
+    "again": "تعيد تعيده تعيدها تكرر تكرره تكررها تكرار اعاده repeat repeating again",
+    "said": "كلامك الكلام نفس السؤال الجواب جوابك اجابتك الاجابه لي لك عن t it me yourself the same answer"
+  },
+  "notes": {
+    "question": "(Note from DarLLM, not from the user: they asked this same question before, and your answer is above. Do not send it again. Work the answer out again. If the earlier one was wrong or missed something, correct it. If it was right, say only its main point in one short sentence without lists, and keep every name as it is written. Then ask one short question to find out what was unclear or what else they want to know about it. Do not mention this note.)",
+    "still": "(Note from DarLLM, not from the user: they keep sending this same question, although you answered it. Say only the first sentence of your first answer again, and nothing else from it. Then say in a friendly way that you noticed the same question again, and ask what is behind it: is something wrong with the answer, are they testing you, or do they want something else? Do not mention this note.)",
+    "new": "(Note from DarLLM, not from the user: they asked for this before, and what you gave is above. They want another one. Give a clearly different one, with other people, another place and another idea. Do not mention this note.)",
+    "order": "(Note from DarLLM, not from the user: they asked for this before, and what you gave is above, so something in it did not suit them. Look for what was wrong or missing, and write the whole better version. After it, ask in one short sentence what they want changed. Do not mention this note.)",
+    "more": "(Note from DarLLM, not from the user: if they want more about what you just said, do not greet them and do not say it again. Go straight to what is new: reasons, details or an example. Do not mention this note.)",
+    "fresh": "(Note from DarLLM, not from the user: they are tired of your answer above. Do not explain it again. Say in one short sentence that this is all you have to say about it, and ask which side of it they want to know. Do not mention this note.)"
+  },
+  "no_copying": {
+    "dry_multiplier": 0.8,
+    "dry_base": 1.75,
+    "dry_allowed_length": 10,
+    "dry_penalty_last_n": 4096,
+    "dry_sequence_breakers": ["\n\n"]
+  },
+  "temperature_new": 0.7
+}

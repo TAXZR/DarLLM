@@ -1,0 +1,8 @@
+FFmpeg is not part of DarLLM. When a video or a recording is changed for the
+first time, DarLLM downloads the program from PyPI, as published in the package
+imageio-ffmpeg, checks its SHA-256, and runs it as a program of its own.
+
+That build is the "essentials" build of FFmpeg 9.0.2 by Gyan Doshi, under the GNU
+General Public License, version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
+Source code: https://ffmpeg.org/download.html and https://github.com/FFmpeg/FFmpeg
+Builds: https://www.gyan.dev/ffmpeg/builds/

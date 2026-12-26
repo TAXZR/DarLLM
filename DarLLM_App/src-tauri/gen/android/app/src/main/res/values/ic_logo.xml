@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by scripts/icons.py. -->
+<resources>
+  <color name="ic_logo_charcoal">#17181c</color>
+  <color name="ic_logo_night">#2a1f36</color>
+  <color name="ic_logo_palm">#1e4b38</color>
+  <color name="ic_logo_lavender">#6a4fa3</color>
+  <color name="ic_logo_snow">#ffffff</color>
+  <color name="ic_logo_cloud">#e6f0fa</color>
+</resources>

@@ -1,0 +1,10 @@
+{
+  "id": "text_stats",
+  "name": "Text Statistics",
+  "description": "Count words, characters, lines, and non-whitespace characters.",
+  "category": "Text",
+  "module": "app.skills.builtin.text_stats",
+  "function": "run",
+  "permission": "safe",
+  "enabled": true
+}

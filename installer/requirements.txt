@@ -1,0 +1,9 @@
+# What the installer carries, one exact file each. Keep in step with DarLLM_Core/requirements-core.txt.
+# To update: pip download for win_amd64 and Python 3.13, then pip hash.
+msvc-runtime==14.51.36231 --hash=sha256:f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624
+pillow==13.0.0 --hash=sha256:9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42
+pi-heif==1.4.0 --hash=sha256:7692b50e0305170502fdd0657b31818e724f9630629bdbc05a91b10a7979d786
+psutil==7.2.2 --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988
+pypdf==7.2.0 --hash=sha256:5edb9b033dd55cecead9303370e6854c1a3b979669bde1c46024cde0228405b1
+pypdfium2==5.16.0 --hash=sha256:20b6c37a2e88c2f8a446f4c64fa782fb55851202026bff743583be7ea7be47dc
+tesserocr==2.13.0 --hash=sha256:980236d904b58f10b4251a015d0262968e1cb51aeb00e47c608e666c32ab4027

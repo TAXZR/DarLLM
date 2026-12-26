@@ -1,0 +1,24 @@
+{
+  "wish": [
+    ["ابحث لي عن سعر الذهب", "yes"], ["دور لي في النت عن مطعم", "yes"], ["search for the latest python release", "yes"],
+    ["شكرا", "no"], ["السلام عليكم", "no"], ["؟", "no"], ["اكتب لي قصيده عن البحر", "no"], ["ترجم هذا النص", "no"], ["Write a short poem", "no"],
+    ["انا طفشان", "no"], ["I am bored", "no"], ["انا وين اقدم على اختبار القياس", "ask"], ["متى رمضان", "ask"],
+    ["متى تأسست جامعة الملك سعود؟", "ask"], ["كم عدد سكان الرياض", "ask"], ["who won the league", "ask"]
+  ],
+  "trusted": ["moe.gov.sa", "ksu.edu.sa", "ar.wikipedia.org", "nih.gov", "ox.ac.uk", "who.int", "docs.python.org"],
+  "not_trusted": ["gov.example.com", "wikipedia.org.example.com", "mywikipedia.org", "example.com", "edu.sa.com", "news.edu.com", "x.gov.net", "somegov.com"],
+  "enough": [
+    [["ar.wikipedia.org"], true], [["a.example.com", "b.example.com"], false], [["example.com", "other.net"], true],
+    [["one.com.sa", "two.com.sa"], true], [["a.one.com.sa", "one.com.sa"], false], [["docs.one.io", "one.io"], false], [[], false]
+  ],
+  "queries": [
+    ["NONE", []], ["None.", []], ["", []], ["1. بطل الدوري\n2. league champion", ["بطل الدوري", "league champion"]],
+    ["\"سعر الذهب\"\nNONE", ["سعر الذهب"]], ["a b\na b\nc d\ne f", ["a b", "c d"]], ["Query: gold price", ["gold price"]], ["3.5 mm jack", ["3.5 mm jack"]]
+  ],
+  "impersonal": [["متى القبول 0551234567", "متى القبول"], ["price me@site.com iphone 17", "price iphone 17"], ["٠٥٥١٢٣٤٥٦٧ الرياض", "الرياض"], ["حرب 1973", "حرب 1973"],
+    ["لمين الرقم 055 123 4567", "لمين الرقم"], ["بطاقة 4111 1111 1111 1111 وش بنكها", "بطاقة وش بنكها"], ["٠٥٥ ١٢٣ ٤٥٦٧ الرياض", "الرياض"],
+    ["+966 (55) 123-4567 وينه", "وينه"], ["IBAN SA03 8000 0000 6080 1016 7519", "IBAN SA"], ["هوية 1234 567890", "هوية"],
+    ["حرب 1973 2024", "حرب 1973 2024"], ["موعد 26 12 2026", "موعد 26 12 2026"], ["RTX 4060 5060", "RTX 4060 5060"], ["iphone 17 256", "iphone 17 256"]],
+  "numbers": [["1, 3", 4, [0, 2]], ["NONE", 4, []], ["[2] and [9]", 3, [1]], ["2\n1 because", 3, [1]], ["0, 1, 1", 2, [0]]],
+  "without_past_years": [["كم باقي على رمضان 2026", "كم باقي على رمضان"], ["Ramadan 2027 date", "Ramadan 2027 date"], ["2026", "2026"], ["رمضان ٢٠٢٦", "رمضان"]]
+}

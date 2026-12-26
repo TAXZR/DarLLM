@@ -1,0 +1,74 @@
+[package]
+name = "darllm"
+version = "1.0.0"
+license = "GPL-3.0-only"
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "darllm_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dunce = "1"
+getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+futures-util = "0.3"
+minisign-verify = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+
+[features]
+# Takes updates from the address in DARLLM_REHEARSAL_PAGE while building, to try one before it is
+# published. See docs/DEVELOPMENT.md.
+rehearsal = []
+
+[target.'cfg(target_os = "android")'.dependencies]
+fs4 = "0.13"
+
+# The internet, for updates, and on the phone for models. The certificates come with the app,
+# because those of an old phone are out of date. Windows has its own TLS, which also knows the
+# certificates that a company added.
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+webview2-com = "0.39" # The same one that Tauri uses.
+windows = { version = "0.62", features = [ # And this one.
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+fs4 = "0.13"
+minisign = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots"] }
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"

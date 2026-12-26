@@ -1,0 +1,163 @@
+[
+ {
+  "name": "dense",
+  "header": {
+   "general.architecture": "llama",
+   "llama.block_count": 32,
+   "llama.embedding_length": 4096,
+   "llama.attention.head_count": 32,
+   "llama.attention.head_count_kv": 8,
+   "llama.context_length": 131072
+  },
+  "parameters": 8000000000,
+  "size": 5000000000,
+  "context": 32768,
+  "memory": 9994967296,
+  "active": 5000000000
+ },
+ {
+  "name": "a short context of its own",
+  "header": {
+   "general.architecture": "llama",
+   "llama.block_count": 32,
+   "llama.embedding_length": 4096,
+   "llama.attention.head_count": 32,
+   "llama.attention.head_count_kv": 8,
+   "llama.context_length": 4096
+  },
+  "parameters": 8000000000,
+  "size": 5000000000,
+  "context": 8192,
+  "memory": 6236870912,
+  "active": 5000000000
+ },
+ {
+  "name": "a mixture of experts",
+  "header": {
+   "general.architecture": "llama",
+   "llama.block_count": 32,
+   "llama.embedding_length": 4096,
+   "llama.attention.head_count": 32,
+   "llama.attention.head_count_kv": 8,
+   "llama.context_length": 131072,
+   "llama.expert_count": 64,
+   "llama.expert_used_count": 4,
+   "llama.expert_feed_forward_length": 1024,
+   "llama.leading_dense_block_count": 3
+  },
+  "parameters": 30000000000,
+  "size": 18000000000,
+  "context": 8192,
+  "memory": 19773741824,
+  "active": 4863439872
+ },
+ {
+  "name": "a mixture whose size is not known",
+  "header": {
+   "general.architecture": "llama",
+   "llama.block_count": 32,
+   "llama.embedding_length": 4096,
+   "llama.attention.head_count": 32,
+   "llama.attention.head_count_kv": 8,
+   "llama.context_length": 131072,
+   "llama.expert_count": 64,
+   "llama.expert_used_count": 4,
+   "llama.expert_feed_forward_length": 1024
+  },
+  "parameters": 0,
+  "size": 18000000000,
+  "context": 8192,
+  "memory": 19773741824,
+  "active": 1616504854
+ },
+ {
+  "name": "big lookup tables and a sliding window",
+  "header": {
+   "general.architecture": "gemma4",
+   "gemma4.block_count": 4,
+   "gemma4.embedding_length": 2048,
+   "gemma4.attention.head_count": 8,
+   "gemma4.attention.head_count_kv": 2,
+   "gemma4.attention.key_length": 512,
+   "gemma4.attention.value_length": 512,
+   "gemma4.attention.key_length_swa": 256,
+   "gemma4.attention.value_length_swa": 256,
+   "gemma4.attention.sliding_window": 512,
+   "gemma4.attention.sliding_window_pattern": [
+    true,
+    true,
+    true,
+    false
+   ],
+   "gemma4.embedding_length_per_layer_input": 256,
+   "gemma4.ple.head_vocab_sizes": [
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144,
+    262144
+   ]
+  },
+  "parameters": 7500000000,
+  "size": 5000000000,
+  "context": 8192,
+  "memory": 5742991616,
+  "active": 3434126506
+ },
+ {
+  "name": "layers without a memory",
+  "header": {
+   "general.architecture": "q",
+   "q.block_count": 4,
+   "q.embedding_length": 1024,
+   "q.attention.head_count": [
+    0,
+    8,
+    8,
+    8
+   ],
+   "q.attention.head_count_kv": [
+    0,
+    2,
+    2,
+    2
+   ],
+   "q.full_attention_interval": 2
+  },
+  "parameters": 900000000,
+  "size": 500000000,
+  "context": 8192,
+  "memory": 1216777216,
+  "active": 500000000
+ }
+]

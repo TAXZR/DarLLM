@@ -1,0 +1,21 @@
+services:
+  darllm-sandbox:
+    image: darllm-sandbox:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    network_mode: "none"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /sandbox/work:rw,noexec,nosuid,size=64m
+    volumes: []
+    stdin_open: false
+    tty: false

@@ -1,0 +1,34 @@
+{
+ "asked": [
+  "وش اسمك؟",
+  "وش معنى اسمك؟",
+  "ما اسمك",
+  "واسمك وش يعني؟",
+  "مين أنت؟",
+  "من تكون؟",
+  "What is your name?",
+  "Who are you?",
+  "وش معنى DarLLM؟",
+  "DarLLM وش يعني؟",
+  "What does DarLLM mean?",
+  "ليش سموك DarLLM؟",
+  "اوصف لي اكثر عن تسميتك",
+  "ليش سموك كذا؟",
+  "What does dar llm stand for?",
+  "Why are you called DarLLM?"
+ ],
+ "other": [
+  "اشرح لي وش هو الـ recursion بسطرين",
+  "وش اسم الملف؟",
+  "DarLLM ما يفتح الملف",
+  "DarLLM بطيء",
+  "ابي تصميم دار",
+  "Name three planets",
+  "What is the name of this function?",
+  "وش يعني recursion؟",
+  "Who are your users?",
+  "خذ هذا من أنتاج المصنع",
+  "I understand DarLLM",
+  "ليش الجهاز بطيء؟\nاستخدم DarLLM"
+ ]
+}

@@ -1,0 +1,1 @@
+﻿{"id":"pdf_reader","name":"PDF Reader","description":"Extract searchable text and metadata from PDF files.","category":"Files","module":"app.skills.builtin.pdf_reader","function":"run","permission":"safe","enabled":true}

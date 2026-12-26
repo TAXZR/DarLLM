@@ -1,0 +1,15 @@
+{
+  "strokes": {
+    "dal": "M176 58C222 84 246 126 236 168C230 186 214 190 196 188L146 182L160 156C176 160 194 162 204 156C200 130 184 108 156 92Z",
+    "alef": "M104 52L144 28C138 84 136 136 142 182L112 194C117 144 118 96 104 52Z",
+    "ra": "M62 118L100 96C112 150 92 206 14 222C48 200 74 170 62 118Z"
+  },
+  "colours": {
+    "charcoal": { "label": "فحم", "dark": true, "tile": "#17181c", "letters": "#ffffff", "alef": "#6fdcb4" },
+    "night": { "label": "ليل", "dark": true, "tile": "#2a1f36", "letters": "#f6e9d2", "alef": "#ffbe3d" },
+    "palm": { "label": "نخيل", "dark": true, "tile": "#1e4b38", "letters": "#f4ecd8", "alef": "#f3b73f" },
+    "lavender": { "label": "خزامى", "dark": false, "tile": "#6a4fa3", "letters": "#ffffff", "alef": "#ffc8b0" },
+    "snow": { "label": "ثلج", "dark": false, "tile": "#ffffff", "letters": "#14293f", "alef": "#e2553d" },
+    "cloud": { "label": "غيم", "dark": false, "tile": "#e6f0fa", "letters": "#14293f", "alef": "#2459bd" }
+  }
+}

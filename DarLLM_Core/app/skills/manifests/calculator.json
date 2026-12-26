@@ -1,0 +1,21 @@
+{
+  "id": "calculator",
+  "name": "Calculator",
+  "description": "Perform safe basic arithmetic calculations.",
+  "category": "Math",
+  "module": "app.skills.builtin.calculator",
+  "function": "run",
+  "permission": "safe",
+  "enabled": true,
+  "capabilities": ["math"],
+  "input_schema": {
+    "type": "object",
+    "required": ["expression"],
+    "properties": {
+      "expression": {"type": "string"}
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  }
+}

@@ -1,0 +1,9 @@
+# Send only what the Dockerfile copies.
+**
+!app/
+!app/**
+!pyproject.toml
+!requirements-core.txt
+!README.md
+app/**/__pycache__/
+app/**/*.pyc

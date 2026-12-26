@@ -1,0 +1,10 @@
+{
+  "id": "system_info",
+  "name": "System Information",
+  "description": "Read CPU, RAM, operating system, and disk information.",
+  "category": "System",
+  "module": "app.skills.builtin.system_info",
+  "function": "run",
+  "permission": "safe",
+  "enabled": true
+}

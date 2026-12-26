@@ -1,0 +1,6 @@
+psutil>=6.0,<8
+pypdf>=7.2.0,<8
+pypdfium2>=5.16,<6
+pi-heif>=1.4,<2
+tesserocr>=2.13,<3
+Pillow>=13.0.0,<14

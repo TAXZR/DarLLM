@@ -1,0 +1,1 @@
+﻿{"id":"file_ingest","name":"File Import","description":"Copy a selected file into the DarLLM local workspace.","category":"Files","module":"app.skills.builtin.file_ingest","function":"run","permission":"confirm","enabled":true,"input_schema":{"type":"object","properties":{"path":{"type":"string","description":"File path"}}}}

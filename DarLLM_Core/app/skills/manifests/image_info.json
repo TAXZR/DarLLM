@@ -1,0 +1,10 @@
+﻿{
+  "id": "image_info",
+  "name": "Image Information",
+  "description": "Inspect image format, dimensions, color mode, animation, and file size.",
+  "category": "Images",
+  "module": "app.skills.builtin.image_info",
+  "function": "run",
+  "permission": "safe",
+  "enabled": true
+}

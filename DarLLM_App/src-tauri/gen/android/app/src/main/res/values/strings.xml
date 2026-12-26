@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">"DarLLM"</string>
+    <string name="main_activity_title">"DarLLM"</string>
+    <string name="work_channel">شغل في الخلفية</string>
+    <string name="work_download">أنزل المودل</string>
+    <string name="work_answer">أكتب الرد</string>
+</resources>
