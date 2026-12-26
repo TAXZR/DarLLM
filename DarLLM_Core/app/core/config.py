@@ -40,7 +40,7 @@ class CoreConfig:
     # The app registered on GitHub, whose sign-in the GitHub plugin uses. Both are public, not secrets.
     # Empty means no sign-in: only public repositories.
     github_client_id: str = "Iv23li8HjxW3VKe0zl0L"
-    github_app_slug: str = "darllm-by-taxzr"
+    github_app_slug: str = "darllm"
 
     @classmethod
     def from_env(cls) -> "CoreConfig":
