@@ -12,7 +12,8 @@ use tokio::sync::oneshot;
 
 use crate::error::{ApiError, ApiResult};
 use crate::kept::{self, Kept};
-use crate::phone::{Names, Phone, Work};
+use crate::phone::{Names, Phone, Question, Work};
+use crate::reports::{self, Reports};
 use crate::updates::{self, Updates};
 
 /// The part that only Android can do: gen/android/app/src/main/java/io/github/taxzr/darllm/PhonePlugin.kt.
@@ -59,13 +60,14 @@ async fn chat_stream(
     conversation_id: String,
     message: String,
     today: String,
+    edit: Option<Question>,
     channel: Channel<String>,
 ) -> ApiResult<()> {
     let (stop, stopped) = oneshot::channel();
     shell.streams.lock().unwrap().insert(id, stop);
     let send = |line: Value| drop(channel.send(line.to_string()));
     let result = match shell.phone() {
-        Ok(phone) => phone.answer(&conversation_id, &message, &today, send, stopped).await,
+        Ok(phone) => phone.answer(&conversation_id, &message, &today, edit, send, stopped).await,
         Err(error) => Err(error),
     };
     shell.streams.lock().unwrap().remove(&id);
@@ -77,6 +79,28 @@ fn chat_stop(shell: State<'_, Shell>, id: u32) {
     if let Some(stop) = shell.streams.lock().unwrap().remove(&id) {
         let _ = stop.send(());
     }
+}
+
+#[tauri::command]
+async fn computer_status(shell: State<'_, Shell>, look: bool) -> ApiResult<Value> {
+    shell.phone()?.computer_status(look).await
+}
+
+/// `code` is what the photo of the computer's screen said. Nothing is paired yet.
+#[tauri::command]
+async fn computer_name(shell: State<'_, Shell>, code: String) -> ApiResult<String> {
+    shell.phone()?.computer_name(&code).await
+}
+
+#[tauri::command]
+async fn computer_pair(app: AppHandle, shell: State<'_, Shell>, code: String) -> ApiResult<Value> {
+    let name = app.state::<Android>().run("deviceName", json!({}))?;
+    shell.phone()?.pair_computer(&code, name["name"].as_str().unwrap_or_default()).await
+}
+
+#[tauri::command]
+async fn computer_forget(shell: State<'_, Shell>) -> ApiResult<Value> {
+    shell.phone()?.forget_computer().await
 }
 
 /// Colours the bars of Android around the page like the page itself.
@@ -117,6 +141,7 @@ fn open(app: &AppHandle, android: &Android) -> ApiResult<Phone> {
     let data = data_dir(app)?;
     let engine = android.run("engineFolder", json!({}))?;
     let shell = app.clone();
+    let shell_app = app.clone();
     let ask_names = move || {
         // Without the names the list is the same: they are only shown.
         let said = shell.state::<Android>().run("chip", json!({})).unwrap_or_default();
@@ -132,7 +157,12 @@ fn open(app: &AppHandle, android: &Android) -> ApiResult<Phone> {
         // Without it the work still goes on while the app is open, so this is not a failure.
         let _ = app.state::<Android>().run("work", json!({ "kind": kind, "on": on }));
     };
-    Phone::new(data, engine["path"].as_str().unwrap_or_default().into(), Arc::new(on_work), Arc::new(ask_names))
+    let reached = shell_app;
+    let may_reach = move || {
+        let said = reached.state::<Android>().run("homeNetwork", json!({}));
+        said.is_ok_and(|said| said["allowed"] == true)
+    };
+    Phone::new(data, engine["path"].as_str().unwrap_or_default().into(), Arc::new(on_work), Arc::new(ask_names), Arc::new(may_reach))
 }
 
 fn plugin() -> TauriPlugin<Wry> {
@@ -160,6 +190,7 @@ pub fn run() {
         .setup(|app| {
             let folder = app.path().app_cache_dir().ok().map(|cache| cache.join("updates"));
             app.manage(Updates::new(folder, &app.package_info().version.to_string()));
+            app.manage(Reports::new(&app.package_info().version.to_string()));
             let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
             if let Some(script) = data_dir(app.handle()).ok().as_deref().and_then(kept::give_back) {
                 window = window.initialization_script(script);
@@ -172,6 +203,10 @@ pub fn run() {
             core_call,
             chat_stream,
             chat_stop,
+            computer_status,
+            computer_name,
+            computer_pair,
+            computer_forget,
             set_bars,
             app_icon,
             restart_with_icon,
@@ -179,7 +214,9 @@ pub fn run() {
             updates::update_check,
             updates::update_download,
             updates::update_stop,
-            update_install
+            update_install,
+            reports::report_status,
+            reports::report_send
         ])
         .build(tauri::generate_context!())
         .expect("DarLLM could not start its window")

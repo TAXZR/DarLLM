@@ -2,11 +2,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Message } from '../src/chat/Message'
+import { core } from '../src/core'
 import type { ChatMessage } from '../src/chat/useChat'
 
 afterEach(cleanup)
 const show = (message: Partial<ChatMessage>, onAnswer = vi.fn()) => {
-  render(<Message message={{ id: 1, role: 'assistant', text: '', status: 'done', ...message }} calm onAnswer={onAnswer} onView={vi.fn()} onSteps={vi.fn()} onSpeak={vi.fn()} />)
+  render(<Message message={{ id: 1, role: 'assistant', text: '', status: 'done', ...message }} calm onAnswer={onAnswer} onView={vi.fn()} onSteps={vi.fn()} onSpeak={vi.fn()} busy={false} onEditing={vi.fn()} onEdit={vi.fn()} onVersion={vi.fn()} />)
   return onAnswer
 }
 
@@ -43,6 +44,22 @@ test('reading a scan shows how far it is, until the answer starts', () => {
   expect(screen.queryByText(/أقرأ الصفحات/)).toBeNull()
 })
 
+test('who waits for the phone is told, and can take the model back', () => {
+  const stop = vi.fn(async () => {})
+  const before = Object.getOwnPropertyDescriptor(core, 'phones')
+  Object.defineProperty(core, 'phones', { value: { stop }, configurable: true })
+  show({ status: 'thinking', progress: { stage: 'wait_phone', done: 0, total: 0 } })
+  expect(screen.getByText(/جوالك يستخدم المودل الحين/)).toBeTruthy()
+  fireEvent.click(screen.getByText('وقف رد الجوال'))
+  expect(stop).toHaveBeenCalledOnce()
+  cleanup()
+  // The wait is over: Core clears the words with an empty stage.
+  show({ status: 'thinking', progress: { stage: '', done: 0, total: 0 } })
+  expect(screen.queryByText(/جوالك/)).toBeNull()
+  if (before) Object.defineProperty(core, 'phones', before)
+  else Reflect.deleteProperty(core, 'phones')
+})
+
 test('an approval for something of our own speaks Arabic', () => {
   show({
     status: 'confirm',
@@ -74,4 +91,9 @@ test('sources come from Core with their real site, after the answer', () => {
 test('what is searched for is visible while it runs', () => {
   show({ status: 'thinking', progress: { stage: 'web', done: 1, total: 0, words: 'سعر الذهب' } })
   expect(screen.getByText('أبحث في النت: «سعر الذهب»')).toBeTruthy()
+})
+
+test('a file that stopped the reader is named by the app, beside the answer', () => {
+  show({ text: 'ما وصلني الملف', unread: [{ name: 'كشف.pdf', code: 'reader_crashed' }] })
+  expect(screen.getByRole('alert').textContent).toMatch(/^كشف\.pdf: ما قدرت أفتح الملف.*DarLLM شغال عادي/)
 })

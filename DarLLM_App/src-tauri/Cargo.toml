@@ -1,6 +1,6 @@
 [package]
 name = "darllm"
-version = "1.0.0"
+version = "1.0.1"
 license = "GPL-3.0-only"
 edition = "2021"
 rust-version = "1.88"
@@ -24,7 +24,8 @@ sha2 = "0.10"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
-tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 
 [features]
 # Takes updates from the address in DARLLM_REHEARSAL_PAGE while building, to try one before it is
@@ -45,8 +46,12 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 webview2-com = "0.39" # The same one that Tauri uses.
 windows = { version = "0.62", features = [ # And this one.
     "Win32_Graphics_Gdi",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -63,7 +68,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+if-addrs = "0.16.0"
+qrcode = { version = "0.15.0", default-features = false }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 fs4 = "0.13"
 minisign = "0.7"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-webpki-roots"] }

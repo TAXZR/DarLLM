@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 from pathlib import Path
 from typing import Any
 
-from app.core.pdf_engine import PDFEngine
+from app.reader.pdf_files import PdfFiles
 
 
 class FileSearchEngine:
@@ -24,8 +24,8 @@ class FileSearchEngine:
     INTERNAL_NAMES = {"index.json", "index.lock"}
     CONTENT_SECONDS = 20.0
 
-    def __init__(self, pdf_engine: PDFEngine | None = None, base_dir: Path | None = None) -> None:
-        self.pdf_engine = pdf_engine or PDFEngine()
+    def __init__(self, pdf_engine: PdfFiles | None = None, base_dir: Path | None = None) -> None:
+        self.pdf_engine = pdf_engine or PdfFiles()
         self.path_policy = None
         self.base_dir = Path(base_dir).resolve() if base_dir is not None else None
 

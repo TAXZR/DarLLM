@@ -23,6 +23,29 @@ export function Progress({ job, done, total }: { job: ModelJob | null; done: num
   )
 }
 
+/** Asks before a download that may be too big for a device whose specs were not read. */
+function Weigh({ memory, busy, onRead, onDownload, onLeave }: { memory: number; busy: boolean; onRead: () => void; onDownload: () => void; onLeave: () => void }) {
+  return (
+    <div className="tool weigh" role="group" aria-label="المودل ثقيل">
+      <b>هذا مودل ثقيل، خلني أتأكد أول</b>
+      <p>
+        يحتاج حوالي <bdi>{size(memory)}</bdi> من ذاكرة الجهاز والكرت مع بعض، وإذا ما كفت يعلق الجهاز وهو يرد. إذا سمحت أقرا مواصفات جهازك، أعرض لك اللي يناسبه. المعلومات ما تطلع من جهازك.
+      </p>
+      <div className="btns">
+        <button type="button" className="pri" autoFocus disabled={busy} onClick={onRead}>
+          اسمح وشف اللي يناسبني
+        </button>
+        <button type="button" className="sec" disabled={busy} onClick={onDownload}>
+          نزله على كل حال
+        </button>
+        <button type="button" className="sec" onClick={onLeave}>
+          خلاص
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Deletes after a second press. */
 function Remove({ name, busy, onRemove }: { name: string; busy: boolean; onRemove: () => void }) {
   const [asking, setAsking] = useState(false)
@@ -56,15 +79,19 @@ interface OfferProps {
   busy: boolean
   blocked: boolean
   onDownload: () => void
+  /** Allows reading the specs. Only given while they are not read. */
+  onRead?: () => void
   onPause: () => void
   onDiscard: () => void
   onUse: () => void
   onRemove?: () => void
 }
 
-export function Offer({ model, job, used, usedText, slowText, busy, blocked, onDownload, onPause, onDiscard, onUse, onRemove }: OfferProps) {
+export function Offer({ model, job, used, usedText, slowText, busy, blocked, onDownload, onRead, onPause, onDiscard, onUse, onRemove }: OfferProps) {
+  const [weighing, setWeighing] = useState(false)
   const running = isRunning(job)
   const started = model.done > 0 && !model.model_id
+  const ask = !!onRead && !!model.heavy && !!model.memory && !started
   return (
     <li className="offer">
       <div className="what">
@@ -83,6 +110,12 @@ export function Offer({ model, job, used, usedText, slowText, busy, blocked, onD
           <bdi>{size(model.size)}</bdi>
           {model.fast === true && '، سريع على جهازك'}
           {model.fast === false && (slowText ?? '، يشتغل على جهازك بس أبطأ')}
+          {model.heavy && !!model.memory && (
+            <>
+              {onRead ? '، ثقيل، يحتاج ذاكرة حوالي ' : '، أكبر من جهازك ويعلق وهو يرد، يحتاج ذاكرة حوالي '}
+              <bdi>{size(model.memory)}</bdi>
+            </>
+          )}
           {model.vision && '، يشوف الصور'}
           {model.tested && (
             <>
@@ -119,7 +152,7 @@ export function Offer({ model, job, used, usedText, slowText, busy, blocked, onD
           </>
         ) : (
           <>
-            <button type="button" className={model.best ? 'pri' : 'sec'} disabled={busy || blocked} onClick={onDownload}>
+            <button type="button" className={model.best ? 'pri' : 'sec'} disabled={busy || blocked} onClick={ask ? () => setWeighing(true) : onDownload}>
               {started ? 'كمل التنزيل' : 'نزله'}
             </button>
             {started && (
@@ -130,6 +163,18 @@ export function Offer({ model, job, used, usedText, slowText, busy, blocked, onD
           </>
         )}
       </div>
+      {weighing && ask && !running && (
+        <Weigh
+          memory={model.memory!}
+          busy={busy || blocked}
+          onRead={onRead}
+          onDownload={() => {
+            setWeighing(false)
+            onDownload()
+          }}
+          onLeave={() => setWeighing(false)}
+        />
+      )}
     </li>
   )
 }

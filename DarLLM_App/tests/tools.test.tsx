@@ -111,7 +111,7 @@ test('a new file can be saved, and a save that was cancelled does not claim othe
   render(
     <Message
       message={{ id: 1, role: 'assistant', text: 'دمجت ملفين.', status: 'done', attachments: [file('كتاب - مدموج.pdf')] }}
-      calm onAnswer={() => {}} onView={() => {}} onSteps={() => {}} onSpeak={() => {}}
+      calm onAnswer={() => {}} onView={() => {}} onSteps={() => {}} onSpeak={() => {}} busy={false} onEditing={() => {}} onEdit={() => {}} onVersion={() => {}}
     />,
   )
   fireEvent.click(button('احفظه عندك'))

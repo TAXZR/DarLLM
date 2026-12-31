@@ -9,7 +9,10 @@ import {
   type CoreClient,
   type EditStep,
   type Progress,
+  type QuestionRef,
   type StoredMessage,
+  type Unread,
+  type Versions,
   type WebFound,
 } from '../core/client'
 
@@ -29,18 +32,33 @@ export interface ChatMessage {
   steps?: AgentStep[]
   /** How the web search for this answer went, when there was one. */
   web?: WebFound
+  /** Files that could not be opened safely. */
+  unread?: Unread[]
   /** The model ran out of room before it finished. */
   cut?: boolean
+  /** How a question was sent, to send it again. */
+  mode?: ChatMode
+  /** A question that was refused before it was stored. */
+  unsent?: boolean
+  /** A question that was edited. */
+  versions?: Versions
+  /** Other words for a question, which could not be sent. */
+  retry?: { text: string; error: CoreError }
 }
 
 interface Pending {
   conversationId: string
+  question: number
   reply: number
   message: string
   attachments: Attachment[]
   confirmed: string[]
   mode: ChatMode
   steps?: EditStep[]
+  /** Its number among the stored questions once it is there. */
+  place: number
+  /** `version` is the place it gets among the versions, and `before` what the screen showed. */
+  edit?: { asked: QuestionRef; version: number; before: ChatMessage[] }
 }
 
 let lastId = 0
@@ -48,6 +66,18 @@ const newId = () => ++lastId
 
 /** Core refuses these before it stores the message, so nothing will need the files later. */
 const notStored = new Set(['no_model', 'invalid_request', 'limit_reached', 'not_found', 'forbidden', 'no_image_model', 'image_files', 'image_no_edit', 'image_english'])
+
+const isStored = (message: ChatMessage) => message.role === 'user' && !message.unsent
+
+/** Which question of the stored conversation the one at `index` is. */
+const numberOf = (messages: ChatMessage[], index: number) => messages.slice(0, index).filter(isStored).length
+
+async function load(core: CoreClient, id: string): Promise<ChatMessage[]> {
+  const reply = await core.call<{ conversation: { messages?: StoredMessage[] } | null }>('current_chat', { conversation_id: id })
+  return (reply.conversation?.messages ?? [])
+    .filter((m) => m.role === 'user' || m.role === 'assistant')
+    .map((m) => ({ id: newId(), role: m.role as 'user' | 'assistant', text: m.content, status: 'done', attachments: m.files, web: m.web, versions: m.versions }))
+}
 
 /** Owns one open conversation: history, sending, streaming and approvals. */
 export function useChat(core: CoreClient, running: boolean) {
@@ -63,6 +93,8 @@ export function useChat(core: CoreClient, running: boolean) {
   const pending = useRef<Pending | null>(null)
   const abort = useRef<AbortController | null>(null)
   const working = useRef(false)
+  const shown = useRef(messages)
+  useEffect(() => void (shown.current = messages), [messages])
 
   const patch = useCallback((id: number, change: (message: ChatMessage) => Partial<ChatMessage>) => {
     setMessages((all) => all.map((m) => (m.id === id ? { ...m, ...change(m) } : m)))
@@ -109,12 +141,19 @@ export function useChat(core: CoreClient, running: boolean) {
           confirmed: job.confirmed,
           mode: job.mode,
           steps: job.steps,
+          edit: job.edit?.asked,
         },
         (event) => {
           if (event.type === 'chunk') {
             patch(job.reply, (m) => ({ text: m.text + event.text, status: 'streaming' }))
           } else if (event.type === 'progress') {
-            patch(job.reply, (m) => ({ progress: event.progress, steps: event.progress.steps ?? m.steps, web: event.progress.web ?? m.web }))
+            const { steps, web, unread } = event.progress
+            patch(job.reply, (m) => ({
+              progress: event.progress,
+              steps: steps ?? m.steps,
+              web: web ?? m.web,
+              unread: unread ? [...(m.unread ?? []), unread] : m.unread,
+            }))
           } else if (event.type === 'files') {
             patch(job.reply, () => ({ attachments: event.files }))
           } else if (event.type === 'confirm') {
@@ -130,7 +169,19 @@ export function useChat(core: CoreClient, running: boolean) {
     } catch (error) {
       const failure = error instanceof CoreError ? error : new CoreError('core_error', String(error))
       stored = !notStored.has(failure.code)
-      patch(job.reply, () => ({ status: 'error', error: failure }))
+      const now = await load(core, job.conversationId).catch(() => null)
+      const there = now?.filter(isStored)[job.place]
+      // The same words can be sent again, so only the version tells whether an edit arrived.
+      const arrived = there?.text === job.message && (!job.edit || there.versions?.at === job.edit.version)
+      if (job.edit && !arrived) {
+        // Nothing was replaced, so what was there comes back, and the new words wait in it.
+        const all = now ?? job.edit.before
+        const old = all.filter(isStored)[job.place]
+        setMessages(all.map((m) => (m === old ? { ...m, retry: { text: job.message, error: failure } } : m)))
+      } else {
+        patch(job.reply, () => ({ status: 'error', error: failure }))
+        if (now ? !arrived : !stored) patch(job.question, () => ({ unsent: true }))
+      }
     }
     if (stored && job.attachments.length) {
       void core.keepAttachments(job.attachments.map((a) => a.path)).catch(() => {})
@@ -150,10 +201,11 @@ export function useChat(core: CoreClient, running: boolean) {
       lock(true)
       const reply = newId()
       const question = newId()
+      const place = numberOf(shown.current, shown.current.length)
       setLoadError(null)
       setMessages((all) => [
         ...all,
-        { id: question, role: 'user', text: message, status: 'done', attachments },
+        { id: question, role: 'user', text: message, status: 'done', attachments, mode },
         { id: reply, role: 'assistant', text: '', status: 'thinking' },
       ])
       let conversationId = currentId
@@ -170,11 +222,71 @@ export function useChat(core: CoreClient, running: boolean) {
           return false
         }
       }
-      pending.current = { conversationId, reply, message, attachments, confirmed: [], mode, steps }
+      pending.current = { conversationId, question, reply, message, attachments, confirmed: [], mode, steps, place }
       void run()
       return true
     },
     [core, currentId, patch, run],
+  )
+
+  /** Sends a question again with other words. Core keeps what was there, with all that followed it, as another version. */
+  const edit = useCallback(
+    async (id: number, text: string) => {
+      const before = shown.current
+      const index = before.findIndex((m) => m.id === id)
+      const old = before[index]
+      const message = text.trim()
+      if (!old || !message || working.current) return
+      if (old.unsent) {
+        // There is nothing to replace. Only the screen has it, with the failure below it.
+        setMessages(before.filter((_, at) => at !== index && at !== index + 1))
+        // Without its steps a change to files is read from the words.
+        await send(message, old.attachments, old.mode === 'edit' ? 'auto' : old.mode)
+        return
+      }
+      if (currentId === null) return
+      lock(true)
+      setLoadError(null)
+      const question = newId()
+      const reply = newId()
+      const count = old.versions?.count ?? 1
+      setMessages([
+        ...before.slice(0, index),
+        { id: question, role: 'user', text: message, status: 'done', attachments: old.attachments, mode: old.mode, versions: { at: count, count: count + 1 } },
+        { id: reply, role: 'assistant', text: '', status: 'thinking' },
+      ])
+      const place = numberOf(before, index)
+      pending.current = {
+        conversationId: currentId, question, reply, message, attachments: [], confirmed: [], mode: 'auto', place,
+        edit: { asked: { question: place, text: old.text }, version: count, before },
+      }
+      await run()
+    },
+    [currentId, run, send],
+  )
+
+  /** Shows another version of a question, with all that followed it. */
+  const showVersion = useCallback(
+    async (id: number, version: number) => {
+      const index = shown.current.findIndex((m) => m.id === id)
+      const old = shown.current[index]
+      if (!old || currentId === null || working.current) return
+      lock(true)
+      try {
+        const asked: QuestionRef = { question: numberOf(shown.current, index), text: old.text }
+        const failure = await core.call('show_version', { conversation_id: currentId, ...asked, version }).then(
+          () => null,
+          (error: CoreError) => error,
+        )
+        setMessages(await load(core, currentId))
+        setLoadError(failure)
+      } catch (error) {
+        setLoadError(error as CoreError)
+      } finally {
+        lock(false)
+      }
+    },
+    [core, currentId],
   )
 
   const stop = useCallback(() => abort.current?.abort(), [])
@@ -188,7 +300,7 @@ export function useChat(core: CoreClient, running: boolean) {
       if (allowed) {
         // Approval covers this exact operation; Core restarts the answer.
         job.confirmed.push(request.confirmation_id)
-        patch(job.reply, () => ({ status: 'thinking', text: '', confirm: undefined, progress: undefined, steps: undefined, web: undefined }))
+        patch(job.reply, () => ({ status: 'thinking', text: '', confirm: undefined, progress: undefined, steps: undefined, web: undefined, unread: undefined }))
         void run()
         return
       }
@@ -212,15 +324,9 @@ export function useChat(core: CoreClient, running: boolean) {
       if (working.current || id === currentId) return
       lock(true)
       try {
-        const reply = await core.call<{ conversation: { messages?: StoredMessage[] } | null }>('current_chat', {
-          conversation_id: id,
-        })
+        const stored = await load(core, id)
         setCurrentId(id)
-        setMessages(
-          (reply.conversation?.messages ?? [])
-            .filter((m) => m.role === 'user' || m.role === 'assistant')
-            .map((m) => ({ id: newId(), role: m.role as 'user' | 'assistant', text: m.content, status: 'done', attachments: m.files, web: m.web })),
-        )
+        setMessages(stored)
         setView((n) => n + 1)
         setLoadError(null)
       } catch (error) {
@@ -256,5 +362,21 @@ export function useChat(core: CoreClient, running: boolean) {
     [core, currentId, refresh],
   )
 
-  return { conversations, currentId, view, messages, busy, loadError, send, stop, answer, startNew, open, remove, refresh }
+  const rename = useCallback(
+    async (id: string, title: string) => {
+      if (working.current) return
+      lock(true)
+      try {
+        await core.call('rename_chat', { conversation_id: id, title })
+        await refresh()
+      } catch (error) {
+        setLoadError(error as CoreError)
+      } finally {
+        lock(false)
+      }
+    },
+    [core, refresh],
+  )
+
+  return { conversations, currentId, view, messages, busy, loadError, send, edit, showVersion, stop, answer, startNew, open, remove, rename, refresh }
 }

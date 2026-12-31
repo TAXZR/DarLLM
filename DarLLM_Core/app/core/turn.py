@@ -20,7 +20,8 @@ class TurnStopped(Exception):
 
 
 class Turn:
-    def __init__(self) -> None:
+    def __init__(self, guest: bool = False) -> None:
+        self.guest = guest  # The user's phone asks, and not the user at this computer.
         self.cut = False  # Set by an engine when the answer reached its length limit.
         # Told how far slow work before the answer is, such as reading a scanned file.
         self.on_report: Callable[[dict[str, Any]], object] | None = None

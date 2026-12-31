@@ -6,6 +6,7 @@ from pathlib import Path
 # The SHA-256 of every base prompt that came with an earlier version, with \n between the
 # lines. Add the old one here whenever app/resources/base_prompt.md changes.
 _FORMER = frozenset({
+    "7032cf3f48997c6d3fffc2e3b069e68e8e3693f4066d5fe7cd11a11d0be18337",
     "0826862d6bfa861f4a1621674213775439f675c2ad2ab47b13ad37bcfee0550f",
     "37e0885474fd3c851edf0ceea0931fc235cc9bb0632b5ab8a18aa002f50fc68b",
     "f84e1e8929d42993fe7209ca737014ca9531899d23cdfbeb0abcfb5f41ee8f17",

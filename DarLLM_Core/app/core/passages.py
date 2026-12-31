@@ -14,9 +14,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from app.core.file_types import GAP
 from app.core.token_budget import estimate_tokens, fit_start
 
-GAP = "[… a part that is not shown …]"
 HEADING = re.compile(r"^--- (?:(?P<kind>Page|Slide|Sheet) (?P<number>\d+)|File: ).*---$")
 PIECE = 900  # Characters: a long paragraph or two.
 _OVERHEAD = 40  # Tokens for the headings and gap mark around one part.

@@ -70,12 +70,24 @@ try:
     offers = call("model_list")
     print("Models offered:", len(offers.get("models", [])))
 
-    # Reading a scan uses Tesseract, PDFium and Pillow together.
-    from app.core.ocr import Ocr
     from PIL import Image, ImageDraw, ImageFont
     picture = Image.new("RGB", (900, 200), "white")
     ImageDraw.Draw(picture).text((40, 60), "DarLLM reads this page", fill="black", font=ImageFont.load_default(60))
-    text = Ocr(program / "Engines" / "tesseract").read(picture)
+
+    # The way of a file that the user attaches: Core has the closed-off program open it.
+    work = data / "data" / "workspace"
+    work.mkdir(parents=True, exist_ok=True)
+    for name in ("صورة.png", "scan.pdf"):
+        picture.save(work / name)
+        shown = call("attachment_preview", path=str(work / name))
+        assert shown["kind"] != "none", f"{name}: {shown}"
+        print("Opened inside the wall:", name, shown["kind"])
+
+    # Reading a scan uses Tesseract, PDFium and Pillow together, in there too.
+    from app.core.turn import Turn
+    from app.reader.client import ask
+    languages = program / "Engines" / "tesseract"
+    text = ask("text", [work / "scan.pdf"], turn=Turn(), folders=[languages], limit=100_000, languages=str(languages))
     print("Scan:", text)
     assert "reads this page" in text
 

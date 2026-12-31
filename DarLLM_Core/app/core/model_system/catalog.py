@@ -139,6 +139,14 @@ def load_catalog() -> list[CatalogModel]:
 
 
 @dataclass(frozen=True, slots=True)
+class Weight:
+    """What decides how a model runs: the same two numbers that a CatalogModel has."""
+
+    memory: int
+    active: int
+
+
+@dataclass(frozen=True, slots=True)
 class Fit:
     """How a model runs on a device."""
 
@@ -151,7 +159,7 @@ def room(ram: int, gpu_memory: int) -> int:
     return max(0, gpu_memory - _GPU_RESERVE) + max(0, ram * 3 // 4 - GB)
 
 
-def fit(model: CatalogModel, ram: int, gpu_memory: int) -> Fit | None:
+def fit(model: CatalogModel | Weight, ram: int, gpu_memory: int) -> Fit | None:
     """Return how the model would run, or None when the device is too small for it.
 
     The engine puts what it can on the graphics card and the rest in ordinary memory.
@@ -162,6 +170,15 @@ def fit(model: CatalogModel, ram: int, gpu_memory: int) -> Fit | None:
     rest = max(0, model.memory - on_gpu)
     read = model.active * rest // model.memory
     return Fit(read <= _FAST_READ, read) if read <= _SLOWEST_READ else None
+
+
+# A common computer, to go by when the user did not let us read their own.
+_COMMON_RAM = 16 * 1024**3
+
+
+def fit_common(model: CatalogModel | Weight) -> Fit | None:
+    """Return how the model would run on a common computer without a graphics card."""
+    return fit(model, _COMMON_RAM, 0)
 
 
 def best(fits: dict[str, Fit]) -> str | None:

@@ -27,6 +27,7 @@ DarLLM_Core/data/*
 
 # Keys and passwords, and the files of a release
 *.key
+*.pem
 *.jks
 *.keystore
 keystore.properties

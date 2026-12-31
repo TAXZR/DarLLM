@@ -5,9 +5,7 @@ import pytest
 
 from app.core.attachment_text import with_files
 from app.core.file_reader import FileReader
-from app.core.ocr import Ocr
 from app.core.passages import GAP, LongText, choose, query, terms
-from app.core.pdf_engine import PDFEngine
 from app.core.search_words import search_words
 from app.core.token_budget import estimate_tokens
 from app.core.turn import Turn, TurnStopped
@@ -96,7 +94,7 @@ def test_the_model_offers_words_in_the_language_of_the_file():
 
 
 def test_words_that_the_model_offers_do_not_hide_the_words_of_the_question(tmp_path):
-    reader = FileReader(tmp_path, PDFEngine(), Ocr(tmp_path))
+    reader = FileReader(tmp_path, tmp_path)
     text = book({200: "المؤلفة: هند السبيعي"}).replace("أمثلة كثيرة", "أمثلة كثيرة الدرس الطابور البرنامج", 400)
     [shown] = reader.search([{"name": "a", "text": text}], 3_000, query("مين مؤلف الكتاب؟"), lambda _: "الطابور، البرنامج، الدرس، الطالب")
     assert "هند السبيعي" in shown
@@ -124,8 +122,8 @@ def test_the_text_of_a_file_is_kept_until_the_file_changes(tmp_path, monkeypatch
     from app.core import file_reader
 
     reads = []
-    monkeypatch.setattr(file_reader, "read_text", lambda path, *_, **__: reads.append(path) or path.read_text(encoding="utf-8"))
-    reader = FileReader(tmp_path / "data", PDFEngine(), Ocr(tmp_path))
+    monkeypatch.setattr(file_reader, "ask", lambda _, files, **__: reads.append(files) or files[0].read_text(encoding="utf-8"))
+    reader = FileReader(tmp_path / "data", tmp_path)
     path = tmp_path / "a.txt"
     path.write_text("أول", encoding="utf-8")
     assert [reader.read(path, Turn()) for _ in range(3)] == ["أول"] * 3

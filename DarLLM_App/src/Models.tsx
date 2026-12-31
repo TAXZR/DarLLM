@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { core, type CoreError, type MediaKind, type ModelInfo, type ModelJob, type ModelList, type OfferedModel } from './core'
+import { core, type CoreError, type MediaKind, type ModelInfo, type ModelJob, type ModelList, type OfferedModel, type Placement } from './core'
+import { ComputerModel } from './Computer'
 import { Icon } from './Icon'
 import { Media } from './Media'
 import { isRunning, Offer, Progress } from './Offer'
 import { Section, useAction } from './panel'
+import { PlacementInfo } from './Placement'
 import { explain, modelName, size } from './text'
 
 const POLL = 1000
@@ -34,11 +36,15 @@ function useSearch(ready: boolean, allowed: boolean | null) {
 interface Props {
   /** The kind of media model that the user came for. */
   show?: MediaKind
+  /** Where the model that answers is now, when it is loaded. */
+  placement: Placement | null
+  answering: boolean
+  onRetryCard: () => Promise<void>
   onChange: () => Promise<void>
   onClose: () => void
 }
 
-export function Models({ show, onChange, onClose }: Props) {
+export function Models({ show, placement, answering, onRetryCard, onChange, onClose }: Props) {
   const [models, setModels] = useState<ModelInfo[] | null>(null)
   const [main, setMain] = useState<string | null>(null)
   const [list, setList] = useState<ModelList | null>(null)
@@ -122,6 +128,7 @@ export function Models({ show, onChange, onClose }: Props) {
       busy={busy}
       blocked={running}
       onDownload={() => void change('download_model', { model_id: model.id }, action)}
+      onRead={list?.device ? undefined : () => void change('allow_device_specs', { allowed: true }, action)}
       onPause={() => void change('pause_download', undefined, action)}
       onDiscard={() => void change('discard_download', { model_id: model.id }, action)}
       onUse={() => void use(action, model.model_id!)}
@@ -156,6 +163,7 @@ export function Models({ show, onChange, onClose }: Props) {
                     {!!model.metadata?.installed_size_gb && !model.metadata.cloud && <bdi>{model.metadata.installed_size_gb.toFixed(1)} GB</bdi>}
                     {model.capabilities.includes('vision') && ' يشوف الصور'}
                     {model.provider === 'local-runtime' && (model.metadata?.cloud ? ' سحابي: كلامك يروح لسيرفرات Ollama' : ' عن طريق Ollama')}
+                    {model.provider === 'computer' && <> على كمبيوترك <bdi>{model.source}</bdi></>}
                   </span>
                 </label>
                 {model.source === 'models-folder' &&
@@ -193,6 +201,7 @@ export function Models({ show, onChange, onClose }: Props) {
               </div>
             ))}
           </div>
+          {placement && <PlacementInfo placement={placement} busy={busy || answering} onRetry={onRetryCard} />}
           {adding && isRunning(adding) && (
             <div>
               <p>
@@ -245,6 +254,8 @@ export function Models({ show, onChange, onClose }: Props) {
           {mine.result}
         </Section>
 
+        {core.computer && <ComputerModel link={core.computer} onChange={reload} />}
+
         {show && list && !core.phone && <Media show={show} asked={list.allowed} onChange={onChange} />}
 
         <Section title="مودلات جربناها">
@@ -294,7 +305,7 @@ export function Models({ show, onChange, onClose }: Props) {
                     {list.device.measured && ' رتبتها على ذاكرتك وسرعة معالجك اللي قستها، لأن المودل يشتغل على المعالج مو على الكرت.'}
                   </>
                 ) : (
-                  <>هذي كل المودلات. ما قريت مواصفات جهازك، فممكن بعضها ما يشتغل عليه.</>
+                  <>هذي كل المودلات. ما قريت مواصفات جهازك، فممكن بعضها ما يشتغل عليه.{!core.phone && ' الثقيلة تحت.'}</>
                 )}{' '}
                 <button
                   type="button"

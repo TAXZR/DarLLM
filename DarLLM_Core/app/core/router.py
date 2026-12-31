@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Iterator
 
 from app.core.models import AIRequest, AIResponse
+from app.core.model_gate import ModelGate
 from app.core.model_manager import ModelManager
 from app.core.prompt_manager import PromptManager
 from app.core.token_budget import PromptTooLong, estimate_tokens, shorten
@@ -31,16 +32,21 @@ class AIRouter:
     ) -> None:
         self.model_manager = model_manager
         self.prompt_manager = prompt_manager
+        self.gate = ModelGate()
 
     def run(self, request: AIRequest, model_id: str) -> AIResponse:
-        return self._run(self._ensure_base_prompt(request), model_id)
+        with self.gate.use(turn_of(request.metadata)):
+            return self._run(self._ensure_base_prompt(request), model_id)
 
     def run_stream(
         self,
         request: AIRequest,
         model_id: str,
     ) -> Iterator[str]:
-        request = self._ensure_base_prompt(request)
+        with self.gate.use(turn_of(request.metadata)):
+            yield from self._stream(self._ensure_base_prompt(request), model_id)
+
+    def _stream(self, request: AIRequest, model_id: str) -> Iterator[str]:
         turn = turn_of(request.metadata)
         model = self.model_manager.get(model_id)
         if model.status not in {"running", "idle", "loaded"}:

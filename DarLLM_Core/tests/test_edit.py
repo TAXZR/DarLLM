@@ -16,7 +16,6 @@ from app.core.attachment_preview import preview
 from app.core.errors import NoChatModel
 from app.core.pdf_engine import PDFEngine
 from app.core.pdf_text import render_page
-from app.core.pictures import for_model
 from app.core.turn import Turn, TurnStopped
 from app.core_service.server import CoreAPI, CoreAPIRequestError
 from app.edit import words
@@ -24,6 +23,7 @@ from app.edit.service import FileTools
 from app.edit.steps import BadStep, EditProblem, check, pages
 from app.edit.video import Editor, Tool
 from app.media.catalog import Engine, Part
+from app.reader.in_box_pictures import for_model
 from test_media import pack
 from test_model_offers import site  # noqa: F401 (a fixture)
 

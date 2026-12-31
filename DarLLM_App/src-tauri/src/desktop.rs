@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -16,15 +16,20 @@ use crate::attachments::{Attachment, Staging};
 use crate::core_process::CoreProcess;
 use crate::error::{ApiError, ApiResult};
 use crate::kept::{self, Kept};
+use crate::lending::{self, Lending};
 #[cfg(windows)]
 use crate::window_place::WindowPlace;
+use crate::reports::{self, Reports};
 use crate::updates::{self, Updates};
 use crate::{app_icon, profile, take_lines};
 
 /// Core offers more than this; the page gets only what its screens use.
-const ALLOWED_METHODS: [&str; 36] = [
+const ALLOWED_METHODS: [&str; 41] = [
     "health",
     "engine_status",
+    "engine_placement",
+    "model_weight",
+    "retry_card",
     "main_model",
     "refresh_models",
     "models",
@@ -59,6 +64,8 @@ const ALLOWED_METHODS: [&str; 36] = [
     "conversations",
     "current_chat",
     "delete_chat",
+    "rename_chat",
+    "show_version",
 ];
 
 fn allowed(method: &str) -> ApiResult<()> {
@@ -91,7 +98,7 @@ async fn core_call(shell: State<'_, Shell>, method: String, params: Value) -> Ap
 }
 
 /// What Core's `chat_stream` reads. Each part must arrive: Core has a default for what is missing.
-fn chat_request(conversation: &str, message: &str, attachments: &[String], confirmed: &[String], mode: &str, steps: Option<Value>) -> Value {
+fn chat_request(conversation: &str, message: &str, attachments: &[String], confirmed: &[String], mode: &str, steps: Option<Value>, edit: Option<Value>) -> Value {
     json!({
         "conversation_id": conversation,
         "message": message,
@@ -99,6 +106,7 @@ fn chat_request(conversation: &str, message: &str, attachments: &[String], confi
         "confirmation_ids": confirmed,
         "mode": mode,
         "steps": steps,
+        "edit": edit,
     })
 }
 
@@ -113,6 +121,7 @@ async fn chat_stream(
     confirmed: Vec<String>,
     mode: String,
     steps: Option<Value>,
+    edit: Option<Value>,
     channel: Channel<String>,
 ) -> ApiResult<()> {
     let (stop, mut stopped) = oneshot::channel();
@@ -120,7 +129,7 @@ async fn chat_stream(
     let files: Vec<PathBuf> = attachments.iter().map(PathBuf::from).collect();
     shell.staging.sending(&files, true);
     let work = async {
-        let params = chat_request(&conversation_id, &message, &attachments, &confirmed, &mode, steps);
+        let params = chat_request(&conversation_id, &message, &attachments, &confirmed, &mode, steps, edit);
         let mut body = shell.core.request("chat_stream", params).await?.bytes_stream();
         let mut pending = Vec::new();
         while let Some(part) = body.next().await {
@@ -261,7 +270,8 @@ fn app_icon(shell: State<'_, Shell>) -> ApiResult<Option<&'static str>> {
 
 /// The new icon shows from the next start, so the app starts again.
 #[tauri::command]
-fn restart_with_icon(app: tauri::AppHandle, shell: State<'_, Shell>, colour: String, kept: Kept) -> ApiResult<()> {
+fn restart_with_icon(app: tauri::AppHandle, shell: State<'_, Shell>, lending: State<'_, Arc<Lending>>, colour: String, kept: Kept) -> ApiResult<()> {
+    lending.check_idle()?;
     let data = shell.core.data_dir()?;
     app_icon::choose(&data, &colour)?;
     kept::keep(&data, &kept)?;
@@ -287,7 +297,8 @@ fn setup_arguments(folder: &Path) -> String {
 /// Hands over to the setup of the new version. It waits until this program is closed, replaces its
 /// files where they are, and opens it again (installer/DarLLM.nsi, /UPDATE).
 #[tauri::command]
-async fn update_install(app: tauri::AppHandle, shell: State<'_, Shell>, updates: State<'_, Updates>, kept: Kept) -> ApiResult<()> {
+async fn update_install(app: tauri::AppHandle, shell: State<'_, Shell>, updates: State<'_, Updates>, lending: State<'_, Arc<Lending>>, kept: Kept) -> ApiResult<()> {
+    lending.check_idle()?;
     let (file, setup) = updates.ready()?;
     let program = std::env::current_exe()?;
     let folder = program.parent().ok_or_else(|| ApiError::new("file_failed", "This program is in no folder."))?;
@@ -318,12 +329,27 @@ pub fn run() {
             let window_dir = profile.as_ref().ok().and_then(|p| p.window_dir());
             let update_dir = profile.as_ref().ok().and_then(|p| p.update_dir());
             app.manage(Updates::new(update_dir, &app.package_info().version.to_string()));
+            app.manage(Reports::new(&app.package_info().version.to_string()));
             let data_dir = profile.as_ref().ok().map(|p| p.data_dir.clone());
             app.manage(Shell {
                 core: CoreProcess::new(profile),
                 staging,
                 streams: Mutex::default(),
             });
+            let shell = app.handle().clone();
+            let ask = move |method: &'static str, params: Value| -> futures_util::future::BoxFuture<'static, _> {
+                let shell = shell.clone();
+                Box::pin(async move {
+                    // Core may have stopped while only the phone uses it, and then no screen starts it again.
+                    let core = &shell.state::<Shell>().core;
+                    core.ensure_running().await?;
+                    core.request(method, params).await
+                })
+            };
+            let lending = Lending::new(data_dir.clone(), Arc::new(ask));
+            app.manage(lending.clone());
+            // When it fails the settings say so, and offer to turn it on again.
+            tauri::async_runtime::spawn(async move { lending.resume().await });
             // Made here, not by the configuration alone, to say where its files go.
             let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
             if let Some(folder) = window_dir {
@@ -393,7 +419,15 @@ pub fn run() {
             updates::update_check,
             updates::update_download,
             updates::update_stop,
-            update_install
+            update_install,
+            reports::report_status,
+            reports::report_send,
+            lending::phones_status,
+            lending::phones_turn,
+            lending::phones_invite,
+            lending::phones_cancel,
+            lending::phones_stop,
+            lending::phones_remove
         ])
         .build(tauri::generate_context!())
         .expect("DarLLM could not start its window")
@@ -412,7 +446,7 @@ mod tests {
 
     #[test]
     fn the_page_cannot_reach_the_rest_of_core() {
-        for method in ["run_skill", "prompt_path", "models_path", "chat", "chat_stream", "add_and_install_model", "add_model_files", "model_operation", ""] {
+        for method in ["run_skill", "prompt_path", "models_path", "chat", "chat_stream", "add_and_install_model", "add_model_files", "model_operation", "lend_status", "lend_stream", ""] {
             assert_eq!(allowed(method).unwrap_err().code, "forbidden");
         }
         assert!(allowed("models").is_ok());
@@ -429,10 +463,10 @@ mod tests {
     #[test]
     fn a_message_reaches_core_whole() {
         let steps = json!([{ "tool": "merge" }]);
-        let sent = chat_request("c", "ادمج", &["a.pdf".into()], &["id".into()], "edit", Some(steps.clone()));
+        let sent = chat_request("c", "ادمج", &["a.pdf".into()], &["id".into()], "edit", Some(steps.clone()), Some(json!({ "question": 0, "text": "س" })));
         assert_eq!(
             sent,
-            json!({ "conversation_id": "c", "message": "ادمج", "attachments": ["a.pdf"], "confirmation_ids": ["id"], "mode": "edit", "steps": steps })
+            json!({ "conversation_id": "c", "message": "ادمج", "attachments": ["a.pdf"], "confirmation_ids": ["id"], "mode": "edit", "steps": steps, "edit": { "question": 0, "text": "س" } })
         );
         let core = include_str!("../../../DarLLM_Core/app/core_service/server.py");
         for name in sent.as_object().unwrap().keys() {

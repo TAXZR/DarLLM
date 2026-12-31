@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from app.core.turn import Turn
-from app.edit import pdf, picture
-from app.edit.steps import SOUNDS, TOOLS, EditProblem, counted, kind, pages, size
+from app.edit import boxed
+from app.edit.steps import SOUNDS, TOOLS, EditProblem, counted, kind, own_format, pages, size
 from app.edit.video import Editor, Tool, clock
 
 logger = logging.getLogger(__name__)
@@ -28,14 +28,14 @@ class FileTools:
         self.folder = Path(folder)
         self.tool = tool
 
-    def describe(self, path: str | Path) -> str:
+    def describe(self, path: str | Path, turn: Turn) -> str:
         """Tell a model what the file is, in a few words."""
         name = " ".join(Path(path).name.split())
         what = kind(path)
         if what != "pdf":
             return f"{name} ({ {'picture': 'picture', 'recording': 'video or sound'}.get(what, 'no tool for it') })"
         try:
-            return f"{name} (pdf, {pdf.count(Path(path))} pages)"
+            return f"{name} (pdf, {boxed.count(Path(path), turn)} pages)"
         except EditProblem:
             return f"{name} (pdf)"
 
@@ -103,7 +103,7 @@ class _Step:
 
     def _merge(self) -> tuple[str, list[Path]]:
         target = self._new(self.files[0], "مدموج" if len(self.files) > 1 else "", ".pdf")
-        count = pdf.merge(self.files, target, self.turn)
+        count = boxed.merge(self.files, target, self.turn)
         long = counted(count, "صفحة وحدة", "صفحتين", "صفحات", "صفحة")
         if len(self.files) == 1:
             return f"سويته لك PDF، وهو {long}.", [target]
@@ -112,21 +112,21 @@ class _Step:
     def _pages(self) -> tuple[str, list[Path]]:
         made, total = [], 0
         for path in self.files:
-            wanted = pages(self.step["pages"], pdf.count(path))
+            wanted = pages(self.step["pages"], boxed.count(path, self.turn))
             made.append(self._new(path, "صفحات مختارة", ".pdf"))
-            pdf.take(path, wanted, made[-1])
+            boxed.take(path, [(wanted, made[-1])], self.turn)
             total += len(wanted)
         return f"طلعت لك الصفحات اللي تبيها بالترتيب اللي طلبته، وهي {counted(total, 'صفحة وحدة', 'صفحتين', 'صفحات', 'صفحة')}.", made
 
     def _delete_pages(self) -> tuple[str, list[Path]]:
         made, gone, left = [], 0, 0
         for path in self.files:
-            count = pdf.count(path)
+            count = boxed.count(path, self.turn)
             away = set(pages(self.step["pages"], count))
             if len(away) == count:
                 raise EditProblem("كذا تنحذف كل الصفحات وما يبقى شي.")
             made.append(self._new(path, "معدل", ".pdf"))
-            pdf.take(path, [index for index in range(count) if index not in away], made[-1])
+            boxed.take(path, [([index for index in range(count) if index not in away], made[-1])], self.turn)
             gone, left = gone + len(away), left + count - len(away)
         return (f"حذفت {counted(gone, 'صفحة وحدة', 'صفحتين', 'صفحات', 'صفحة')}، "
                 f"والباقي {counted(left, 'صفحة وحدة', 'صفحتين', 'صفحات', 'صفحة')}."), made
@@ -134,33 +134,34 @@ class _Step:
     def _rotate_pages(self) -> tuple[str, list[Path]]:
         made, total = [], 0
         for path in self.files:
-            wanted = set(pages(self.step.get("pages", "1-last"), pdf.count(path)))
+            wanted = set(pages(self.step.get("pages", "1-last"), boxed.count(path, self.turn)))
             made.append(self._new(path, "معدل", ".pdf"))
-            pdf.rotate(path, wanted, self.step["turn"], made[-1])
+            boxed.rotate(path, wanted, self.step["turn"], made[-1], self.turn)
             total += len(wanted)
         return f"دورت {counted(total, 'صفحة وحدة', 'صفحتين', 'صفحات', 'صفحة')}.", made
 
     def _split(self) -> tuple[str, list[Path]]:
         made, every = [], self.step["every"]
         for path in self.files:
-            count = pdf.count(path)
+            count = boxed.count(path, self.turn)
             if every >= count:
                 raise EditProblem(f"«{path.name}» فيه {counted(count, 'صفحة وحدة', 'صفحتين', 'صفحات', 'صفحة')} بس، فما فيه شي ينقسم.")
             if count / every > _MAX_PARTS:
                 raise EditProblem("كذا تطلع آلاف الملفات. خل كل جزء فيه صفحات أكثر.")
+            parts = []
             for begin in range(0, count, every):
-                self.turn.check()
-                self.turn.report("edit_pages", begin, count)
                 end = min(begin + every, count)
-                made.append(self._new(path, f"صفحة {end}" if end == begin + 1 else f"صفحات {begin + 1}-{end}", ".pdf"))
-                pdf.take(path, list(range(begin, end)), made[-1])
+                target = self._new(path, f"صفحة {end}" if end == begin + 1 else f"صفحات {begin + 1}-{end}", ".pdf")
+                parts.append((list(range(begin, end)), target))
+            boxed.take(path, parts, self.turn)
+            made += [target for _, target in parts]
         return f"قسمته إلى {counted(len(made), 'ملف واحد', 'ملفين', 'ملفات', 'ملف')}.", made
 
     def _to_pictures(self) -> tuple[str, list[Path]]:
         made, suffix = [], f".{self.step.get('format', 'jpg')}"
         for path in self.files:
-            wanted = list(dict.fromkeys(pages(self.step.get("pages", "1-last"), pdf.count(path))))
-            made += pdf.pictures(path, wanted, lambda index, path=path: self._new(path, f"صفحة {index + 1}", suffix), self.turn)
+            wanted = list(dict.fromkeys(pages(self.step.get("pages", "1-last"), boxed.count(path, self.turn))))
+            made += boxed.pictures(path, wanted, lambda index, path=path: self._new(path, f"صفحة {index + 1}", suffix), suffix, self.turn)
         return f"حولت {counted(len(made), 'صفحة وحدة إلى صورة', 'صفحتين إلى صور', 'صفحات إلى صور', 'صفحة إلى صور')}.", made
 
     # Pictures
@@ -171,9 +172,9 @@ class _Step:
         for number, path in enumerate(self.files, 1):
             self.turn.check()
             self.turn.report("edit_files", number, len(self.files))
-            name = self.step.get("format") or picture.own_format(path)
+            name = self.step.get("format") or own_format(path)
             made.append(self._new(path, "" if only_format else "معدلة", f".{name}"))
-            sides = picture.change(path, made[-1], self.step)
+            sides = boxed.change(path, made[-1], self.step, self.turn)
         what = "حولتها إلى" if only_format else "عدلتها، وصيغتها"
         kinds = " و".join(dict.fromkeys(path.suffix[1:].upper() for path in made))
         if len(made) > 1:
@@ -195,7 +196,7 @@ class _Step:
                 name = "mp4" if about.video else own if own in SOUNDS else "mp3"
             only_format = self.step.keys() <= {"tool", "files", "format"}
             made.append(self._new(path, "" if only_format else "معدل", f".{name}"))
-            length = editor.change(path, made[-1], about, self.step, self.place)
+            length = editor.change(path, made[-1], about, self.step)
         sound = made[-1].suffix[1:] in SOUNDS
         facts = [f"صيغته {made[-1].suffix[1:].upper()}", *([f"طوله {clock(length)}"] if length else []), f"حجمه {size(made[-1].stat().st_size)}"]
         if len(made) > 1:
@@ -237,16 +238,16 @@ class _Step:
     def _smaller(self, path: Path, level: str, most: int | None, editor: Editor | None) -> Path:
         what = kind(path)
         if what == "picture":
-            return picture.compress(path, lambda name: self._new(path, "مضغوطة", f".{name}"), level, most)
+            return boxed.compress_picture(path, lambda name: self._new(path, "مضغوطة", f".{name}"), level, most, self.turn)
         if what == "pdf":
             target = self._new(path, "مضغوط", ".pdf")
-            pdf.compress(path, target, level, self.turn)
+            boxed.compress_pdf(path, target, level, self.turn)
             if most and level == "light" and target.stat().st_size > most:
-                pdf.compress(path, target, "strong", self.turn)
+                boxed.compress_pdf(path, target, "strong", self.turn)
             return target
         about = editor.look(path)
         target = self._new(path, "مضغوط", ".mp4" if about.video else ".m4a")
-        editor.compress(path, target, about, level, most, self.place)
+        editor.compress(path, target, about, level, most)
         return target
 
 

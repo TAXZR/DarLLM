@@ -66,5 +66,8 @@ export function useFollowScroll(calm: boolean, start: boolean) {
     glide()
   }, [glide])
 
-  return { box, content, follow }
+  /** Leaves the reader where they are. */
+  const stay = useCallback(() => void (following.current = false), [])
+
+  return { box, content, follow, stay }
 }

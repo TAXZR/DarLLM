@@ -2,6 +2,8 @@
 
 mod error;
 mod kept;
+mod link;
+mod reports;
 mod updates;
 
 #[cfg(desktop)]
@@ -13,6 +15,8 @@ mod core_process;
 #[cfg(desktop)]
 mod desktop;
 #[cfg(desktop)]
+mod lending;
+#[cfg(desktop)]
 mod profile;
 #[cfg(all(desktop, windows))]
 mod overlay_guard;
@@ -20,6 +24,8 @@ mod overlay_guard;
 mod recovery;
 #[cfg(all(desktop, windows))]
 mod window_place;
+#[cfg(all(desktop, windows))]
+mod windows_home;
 
 #[cfg(mobile)]
 mod mobile;

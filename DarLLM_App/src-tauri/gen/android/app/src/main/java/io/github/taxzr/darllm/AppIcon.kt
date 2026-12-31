@@ -19,12 +19,24 @@ object AppIcon {
   private val names = mapOf(FIRST to "MainActivity") +
     listOf("charcoal", "palm", "lavender", "snow", "cloud").associateWith { "icon_$it" }
 
+  /** What stands behind the white logo in a notification. */
+  private val behind = mapOf(
+    FIRST to R.color.ic_work_night,
+    "charcoal" to R.color.ic_work_charcoal,
+    "palm" to R.color.ic_work_palm,
+    "lavender" to R.color.ic_work_lavender,
+    "snow" to R.color.ic_work_snow,
+    "cloud" to R.color.ic_work_cloud,
+  )
+
   private fun component(context: Context, colour: String) = ComponentName(context.packageName, "io.github.taxzr.darllm.${names.getValue(colour)}")
 
   fun exists(colour: String) = colour in names
 
   fun current(context: Context): String =
     names.keys.find { context.packageManager.getComponentEnabledSetting(component(context, it)) == COMPONENT_ENABLED_STATE_ENABLED } ?: FIRST
+
+  fun notificationColour(context: Context) = context.getColor(behind.getValue(current(context)))
 
   /** The rest happens in RestartActivity, which outlives this process. */
   fun restartWith(activity: Activity, colour: String) {

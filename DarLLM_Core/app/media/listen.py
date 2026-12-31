@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import sys
 import tempfile
 from pathlib import Path
 
@@ -14,12 +13,12 @@ from app.core.turn import Turn
 from app.media.catalog import MediaProblem
 from app.media.programs import run
 from app.media.store import MediaModels
+from app.reader.sound import decode
 
 logger = logging.getLogger(__name__)
 
 _PROGRESS = re.compile(r"progress =\s*(\d+)%")
 _PARAGRAPH = 30  # Seconds. Each one starts with its time, so an answer can name the place.
-_WORKER = Path(__file__).with_name("decode_worker.py")
 
 
 def _suffix() -> str:
@@ -47,7 +46,7 @@ class Listener:
         with self.models.use(model) as (folder, engine), tempfile.TemporaryDirectory(prefix="work-", dir=folder) as work:
             place = Path(work)
             turn.report("listen", 0, 100)
-            self._decode(path, place, engine, turn)
+            decode(path, place / "in.wav", engine, turn)
 
             def progress(line: str) -> None:
                 found = _PROGRESS.search(line)
@@ -69,16 +68,6 @@ class Listener:
         if not text:
             raise UnreadableFile("empty", "No speech was heard in this recording.")
         return text
-
-    def _decode(self, path: Path, place: Path, engine: Path, turn: Turn) -> None:
-        library = next(engine.glob("libsndfile*"), engine / "libsndfile_x64.dll")
-        code, said = run(
-            [sys.executable, "-I", _WORKER, library, path, place / "in.wav"], place, turn, engine=engine
-        )
-        if code:
-            logger.warning("A recording could not be opened (%s): %s", code, said)
-            raise UnreadableFile("damaged", "The sound of this file could not be read. It may be damaged, have no sound, "
-                                            "or be of a type that this computer cannot play.")
 
 
 def _paragraphs(result: dict) -> str:

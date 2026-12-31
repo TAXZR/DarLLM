@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { CoreError, type UpdateStatus } from '../src/core/client'
+import { NEWS_VERSION } from '../src/news'
 import { TERMS_VERSION } from '../src/terms'
 
 const fake = vi.hoisted(() => ({
@@ -77,6 +78,7 @@ beforeEach(() => {
   }
   localStorage.clear()
   localStorage.setItem('terms.agreed', TERMS_VERSION)
+  localStorage.setItem('news.seen', NEWS_VERSION)
   Object.assign(fake, { phone: false, checks: 0, installed: [], links: [], fail: '' })
   fake.now = { version: '0.3.0', page: 'https://github.com/a/b', installs: true, offer: null }
   fake.published = { version: '0.4.0', notes: '- **بحث** في الويب', size: 54e6, runs: true, done: 0, state: 'waiting' }

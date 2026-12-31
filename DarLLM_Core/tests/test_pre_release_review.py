@@ -11,8 +11,6 @@ from app.core.conversations import ConversationManager
 from app.core.file_reader import FileReader
 from app.core.model_system.registry import ModelRegistry
 from app.core.models import ModelInfo
-from app.core.ocr import Ocr
-from app.core.pdf_engine import PDFEngine
 from app.core.task_checkpoint import TaskCheckpointStore
 from app.core.turn import Turn
 
@@ -82,7 +80,7 @@ def test_every_kept_text_of_a_deleted_file_goes(tmp_path):
     folder = tmp_path / "data" / "file_text"
     folder.mkdir(parents=True)
     (folder / f"{'a' * 64}.txt").write_text("من قبل", encoding="utf-8")
-    reader = FileReader(tmp_path, PDFEngine(), Ocr(tmp_path))
+    reader = FileReader(tmp_path, tmp_path)
     assert list(folder.iterdir()) == []
     path, other = tmp_path / "a.txt", tmp_path / "b.txt"
     other.write_text("ثاني", encoding="utf-8")

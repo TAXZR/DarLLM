@@ -10,19 +10,25 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from app.core.config import get_config
 from app.core.model_system.catalog import (
+    GB,
     CatalogModel,
     Fit,
+    Weight,
     best,
     downloaded,
     fit,
+    fit_common,
     is_installed,
     load_catalog,
     parse_catalog,
     room,
 )
 from app.core.model_system.downloads import ModelDownloads
-from app.core.model_system.model_search import ModelSearch, to_catalog
+from app.core.model_system.gguf import read_metadata
+from app.core.model_system.gguf_library import LocalModel
+from app.core.model_system.model_search import ModelSearch, needs, to_catalog
 from app.core.store_recovery import atomic_write_text
 from app.services.device_specs import DeviceSpecs, read_specs
 
@@ -113,7 +119,7 @@ class ModelOffers:
         models = self._models()
         fits = {model.id: fit(model, device.ram, device.gpu_memory) for model in models} if device else {}
         suited = {model_id: item for model_id, item in fits.items() if item}
-        items = []
+        items, weight = [], {}
         # A download from a search stays here until it is whole. Then it is one of the user's models.
         begun = [m for m in self._chosen().values() if downloaded(self.models_dir, m) and not is_installed(self.models_dir, m)]
         for model in [*models, *begun]:
@@ -121,15 +127,18 @@ class ModelOffers:
             # One that is here already stays on the list, whatever its size.
             if device and model.id not in suited and not done:
                 continue
+            common = fit_common(model)
+            weight[model.id] = (common is None, not (common and common.fast))
             twin = f"gguf:ollama/{model.ollama}"
             items.append({
-                **self._item(model, suited.get(model.id)),
+                **self._item(model, suited.get(model.id), bool(device)),
                 "best": bool(suited) and model.id == best(suited),
                 "tested": model in models,
             })
             if not items[-1]["model_id"] and twin in installed:
                 items[-1]["model_id"] = twin
-        items.sort(key=lambda item: not item["best"])  # The suggestion comes first.
+        # The suggestion comes first. Without the specs there is none, so the heavy ones come last.
+        items.sort(key=lambda item: (not item["best"], *(() if device else weight[item["id"]])))
         self.models_dir.mkdir(parents=True, exist_ok=True)
         return {
             "allowed": self.allowed(),
@@ -140,7 +149,38 @@ class ModelOffers:
             "job": self.job(),
         }
 
-    def _item(self, model: CatalogModel, how: Fit | None) -> dict[str, Any]:
+    def weigh(self, model: LocalModel) -> dict[str, Any]:
+        """Say whether a model that is here is too heavy for this device, also one that the user added.
+
+        "state" is "too_big" for its memory, "slow" when each word would take too
+        long, "maybe" when the specs may not be read and a common computer could not
+        run it, or else "fine".
+        """
+        weight, device = self._weight(model), self.device()
+        if device is None:
+            most, state = None, "maybe" if fit_common(weight) is None else "fine"
+        else:
+            most = room(device.ram, device.gpu_memory)
+            suits = fit(weight, device.ram, device.gpu_memory)
+            state = "fine" if suits else "too_big" if weight.memory > most else "slow"
+        return {"model_id": model.id, "state": state, "memory": weight.memory, "room": most}
+
+    def _weight(self, model: LocalModel) -> Weight:
+        for known in [*self._models(), *self._chosen().values()]:
+            if model.id in {known.model_id, f"gguf:ollama/{known.ollama}"}:
+                return Weight(known.memory, known.active)
+        files = model.size + (model.projector.stat().st_size if model.projector else 0)
+        info = {**read_metadata(model.path, lists=True), "parameters": model.parameters}
+        try:
+            found = needs(info, model.size, files, get_config().model_context_window)
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            logger.info("The header of %s is unusual: %r", model.name, exc)
+            found = None
+        # Without a header that says more, only what it takes at the very least is sure.
+        return Weight(*found) if found else Weight(files + int(0.7 * GB), 1)
+
+    def _item(self, model: CatalogModel, how: Fit | None, known: bool) -> dict[str, Any]:
+        """``known`` says whether ``how`` is about this device. Otherwise a common one stands for it."""
         return {
             "id": model.id,
             "name": model.name,
@@ -151,6 +191,8 @@ class ModelOffers:
             "size": model.size,
             "vision": model.projector is not None,
             "fast": how.fast if how else None,
+            "memory": model.memory,
+            "heavy": (how if known else fit_common(model)) is None,
             "best": False,
             "tested": False,
             "done": downloaded(self.models_dir, model),
@@ -171,9 +213,9 @@ class ModelOffers:
         most = room(device.ram, device.gpu_memory) if device else None
         found = self._search.find(text.strip(), known, lambda model: not device or how(model), most)
         self._found.update({model.id: model for model in found})
-        items = [self._item(model, how(model)) for model in found]
+        items = [self._item(model, how(model), bool(device)) for model in found]
         if not text.strip():
-            items.sort(key=lambda item: item["fast"] is False)
+            items.sort(key=lambda item: (item["heavy"], item["fast"] is False))
         return {"models": items}
 
     def job(self) -> dict[str, Any] | None:

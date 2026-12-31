@@ -5,6 +5,8 @@ import pytest
 
 from app.core.model_system.gguf import InvalidGGUF, read_metadata
 from app.core.model_system.gguf_library import ModelFolder, OllamaStore
+from app.providers.llama_cpp import LlamaCppProvider
+from app.providers.llama_server import LlamaServer
 from tiny_gguf import tiny_model, write_gguf
 
 DIGEST = "sha256:" + "a" * 64
@@ -59,6 +61,17 @@ def test_only_a_projector_made_for_the_model_gives_it_sight(tmp_path):
     right = _projector(tmp_path / "mmproj-right.gguf", 32)
     model, = ModelFolder(tmp_path).models()
     assert model.projector == right and "vision" in model.capabilities
+
+
+def test_one_strange_or_damaged_model_does_not_take_the_others_away(tmp_path):
+    tiny_model(tmp_path / "good.gguf")
+    tiny_model(tmp_path / "strange.gguf", parameters="9B")
+    for part in (1, 2):
+        tiny_model(tmp_path / f"half-0000{part}-of-00002.gguf")
+    (tmp_path / "half-00002-of-00002.gguf").write_bytes(b"GGUF")
+    provider = LlamaCppProvider(LlamaServer(tmp_path / "none"), [ModelFolder(tmp_path)])
+    counts = {name: provider._info(model).metadata["parameters"] for name, model in provider._find().items()}
+    assert counts["gguf:good"] == counts["gguf:strange"] > 0 == counts["gguf:half"]
 
 
 def test_a_model_in_parts_is_one_model_and_needs_them_all(tmp_path):

@@ -17,9 +17,9 @@ from app.core.file_types import IMAGE_EXTENSIONS
 from app.core.model_system.gguf_library import LocalModel, ModelFolder, OllamaStore, PackageStore
 from app.core.model_system.runtime import ModelRuntime
 from app.core.models import AIRequest, AIResponse, ModelInfo
-from app.core.pictures import for_model
 from app.core.token_budget import PromptTooLong
 from app.core.turn import Turn, TurnStopped, open_url, turn_of
+from app.reader.pictures import for_model
 from app.providers.llama_server import LlamaServer, Loaded
 
 logger = logging.getLogger(__name__)
@@ -59,6 +59,10 @@ class LlamaCppProvider(ModelRuntime):
                 found.setdefault(model.id, model)
         self._models = found
         return found
+
+    def local_model(self, model_id: str) -> LocalModel:
+        """Return the files of a model and what they say about it."""
+        return self._model(model_id)
 
     def _model(self, model_id: str) -> LocalModel:
         model = self._models.get(model_id)
@@ -157,7 +161,7 @@ class LlamaCppProvider(ModelRuntime):
         if images and not model.projector:
             raise VisionUnavailable(f"{model.name} cannot see images.")
         payload = {
-            "messages": _messages(request, images),
+            "messages": _messages(request, images, turn),
             "stream": True,
             "temperature": 0.2 if images else 0.15,
             "top_p": 0.85,
@@ -172,7 +176,7 @@ class LlamaCppProvider(ModelRuntime):
                 raise
 
 
-def _messages(request: AIRequest, images: list[Path]) -> list[dict[str, Any]]:
+def _messages(request: AIRequest, images: list[Path], turn: Turn | None = None) -> list[dict[str, Any]]:
     history = [
         (str(item.get("role", "user")), str(item["content"]))
         for item in request.metadata.get("chat_messages") or []
@@ -191,7 +195,7 @@ def _messages(request: AIRequest, images: list[Path]) -> list[dict[str, Any]]:
     if images:
         text = messages[-1]["content"]
         messages[-1]["content"] = [
-            *({"type": "image_url", "image_url": {"url": _picture(path)}} for path in images),
+            *({"type": "image_url", "image_url": {"url": _picture(path, turn)}} for path in images),
             {"type": "text", "text": text},
         ]
     system = str(request.metadata.get("system_context") or "").strip()
@@ -200,8 +204,8 @@ def _messages(request: AIRequest, images: list[Path]) -> list[dict[str, Any]]:
     return messages
 
 
-def _picture(path: Path) -> str:
-    kind, raw = for_model(path)
+def _picture(path: Path, turn: Turn | None = None) -> str:
+    kind, raw = for_model(path, turn)
     return f"data:image/{kind};base64,{base64.b64encode(raw).decode('ascii')}"
 
 

@@ -7,4 +7,10 @@
   <color name="ic_logo_lavender">#6a4fa3</color>
   <color name="ic_logo_snow">#ffffff</color>
   <color name="ic_logo_cloud">#e6f0fa</color>
+  <color name="ic_work_charcoal">#17181c</color>
+  <color name="ic_work_night">#2a1f36</color>
+  <color name="ic_work_palm">#1e4b38</color>
+  <color name="ic_work_lavender">#6a4fa3</color>
+  <color name="ic_work_snow">#e2553d</color>
+  <color name="ic_work_cloud">#2459bd</color>
 </resources>

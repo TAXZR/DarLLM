@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { parseStreamLine, type StreamEvent } from '../src/core/client'
+import { NEWS_VERSION } from '../src/news'
 import { TERMS_VERSION } from '../src/terms'
 
 /** Answers wait here until the test sends their events and ends them. */
@@ -30,6 +31,7 @@ vi.mock('../src/core', async (original) => ({
 
 beforeEach(() => {
   localStorage.setItem('terms.agreed', TERMS_VERSION)
+  localStorage.setItem('news.seen', NEWS_VERSION)
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
 })

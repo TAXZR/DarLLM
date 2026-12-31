@@ -196,3 +196,10 @@ def counted(number: int, one: str, two: str, few: str, many: str) -> str:
 
 def size(number: int) -> str:
     return f"{number / 1e6:.1f} MB" if number >= 1e6 else f"{max(1, round(number / 1e3))} KB"
+
+
+def own_format(path: Path) -> str:
+    """Return the format of a picture to write when none was asked for."""
+    name = path.suffix.lower()[1:]
+    name = _SAME.get(name, name)
+    return name if name in PICTURES else "jpg"

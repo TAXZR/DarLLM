@@ -381,11 +381,8 @@ def test_stopping_a_picture_leaves_the_question_and_no_answer(api, shop, monkeyp
 # Listening
 
 
-def hear(segments, code=0):
+def hear(segments):
     def run(command, folder, turn, *, engine, on_line=None, text=b""):
-        if on_line is None:  # The decoder.
-            (folder / "in.wav").write_bytes(b"RIFF")
-            return code, ""
         assert all(str(part).isascii() for part in command[1:])  # whisper-cli.exe cannot open other names.
         on_line("whisper_print_progress_callback: progress =  40%")
         spoken = [{"text": words, "offsets": {"from": begin * 1000}} for begin, words in segments]
@@ -395,6 +392,7 @@ def hear(segments, code=0):
 
 
 def test_a_recording_is_written_down_once_and_shown(api, shop, monkeypatch):
+    monkeypatch.setattr(listen, "decode", lambda path, target, engine, turn: target.write_bytes(b"RIFF"))
     monkeypatch.setattr(listen, "run", hear([(0, " أهلا"), (10, "وسهلا"), (12, "وسهلا"), (40, "المنتج رقم 12"), (3700, "انتهى")]))
     path = api.app.path_policy.workspace / "رسالة.opus"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -416,11 +414,16 @@ def test_a_recording_is_written_down_once_and_shown(api, shop, monkeypatch):
 
 def test_a_recording_that_cannot_be_opened_or_is_silent_says_so(shop, tmp_path, monkeypatch):
     bring(shop, "ear")
-    for run, code in ((hear([], code=2), "damaged"), (hear([(0, " ... ")]), "empty")):
-        monkeypatch.setattr(listen, "run", run)
-        with pytest.raises(UnreadableFile) as caught:
-            listen.Listener(shop).write_down(tmp_path / "a.mp3", Turn())
-        assert caught.value.code == code
+    path = tmp_path / "a.mp3"
+    path.write_bytes(b"not sound")
+    monkeypatch.setattr(listen, "run", hear([(0, " ... ")]))
+    with pytest.raises(UnreadableFile) as caught:  # The real decoder, which has no library here.
+        listen.Listener(shop).write_down(path, Turn())
+    assert caught.value.code == "damaged"
+    monkeypatch.setattr(listen, "decode", lambda path, target, engine, turn: target.write_bytes(b"RIFF"))
+    with pytest.raises(UnreadableFile) as caught:
+        listen.Listener(shop).write_down(path, Turn())
+    assert caught.value.code == "empty"
     assert [path.name for path in (shop.models_dir / "ear").iterdir()] == ["model.bin"]
 
 
@@ -499,18 +502,14 @@ def test_media_calls_check_what_they_get(api):
     ((1024, 1024), 1024, (1024, 1024)),
     ((1000, 3000), 1024, (704, 1408)),
 ])
-def test_a_changed_picture_keeps_its_proportions(tmp_path, size, side, expected):
-    source = tmp_path / "source.png"
-    Image.new("RGB", size).save(source)
-    assert draw._size("square", side, source) == expected
+def test_a_changed_picture_keeps_its_proportions(size, side, expected):
+    assert draw._size("square", side, size) == expected
 
 
 @pytest.mark.parametrize("size", [(4032, 3024), (1080, 1920), (1920, 1080), (850, 600)])
 @pytest.mark.parametrize("side", [512, 1024])
-def test_a_photo_is_not_stretched(tmp_path, size, side):
-    source = tmp_path / "source.png"
-    Image.new("RGB", size).save(source)
-    width, height = draw._size("square", side, source)
+def test_a_photo_is_not_stretched(size, side):
+    width, height = draw._size("square", side, size)
     assert width % 64 == height % 64 == 0
     assert abs(width / height / (size[0] / size[1]) - 1) < 0.05
 

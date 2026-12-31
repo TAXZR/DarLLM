@@ -73,6 +73,25 @@ def android(name: str, colour: dict) -> None:
         encoding="utf-8", newline="\n")
 
 
+def notification() -> None:
+    """The small picture of a notification. Android takes only its shape, and shows it tiny: so it is big and bold."""
+    scale, bold = 0.92, 7
+    at = 128 * (1 - scale)
+    marks = "".join(
+        f'\n        <path android:fillColor="#ffffff" android:strokeColor="#ffffff" android:strokeWidth="{bold}" android:strokeLineJoin="round"'
+        f'\n            android:pathData="{path}" />' for path in LOGO["strokes"].values())
+    (RES / "drawable" / "ic_work.xml").write_text(
+        '<!-- Made by scripts/icons.py. -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp" android:height="24dp" android:viewportWidth="256" android:viewportHeight="256">\n'
+        f'    <group android:scaleX="{scale}" android:scaleY="{scale}" android:translateX="{at:.2f}" android:translateY="{at:.2f}">{marks}\n    </group>\n</vector>\n',
+        encoding="utf-8", newline="\n")
+
+
+def behind(colour: dict) -> str:
+    """The colour behind that white shape: the tile, or the alef where the tile is light."""
+    return colour["alef" if int(colour["tile"][1:3], 16) >= 0xC0 else "tile"]
+
+
 def main() -> None:
     first = LOGO["colours"][FIRST]
     for path in sorted(ICONS.glob("*.png")):
@@ -85,7 +104,9 @@ def main() -> None:
     for name, colour in LOGO["colours"].items():
         ico(colour, ICONS / "colours" / f"{name}.ico")
         android(name, colour)
+    notification()
     tiles = "".join(f'  <color name="ic_logo_{name}">{colour["tile"]}</color>\n' for name, colour in LOGO["colours"].items())
+    tiles += "".join(f'  <color name="ic_work_{name}">{behind(colour)}</color>\n' for name, colour in LOGO["colours"].items())
     (RES / "values" / "ic_logo.xml").write_text(
         f'<?xml version="1.0" encoding="utf-8"?>\n<!-- Made by scripts/icons.py. -->\n<resources>\n{tiles}</resources>\n', encoding="utf-8", newline="\n")
 

@@ -20,7 +20,6 @@ from typing import Any, Iterator
 
 from app.core.config import get_config
 from app.core.file_types import IMAGE_EXTENSIONS
-from app.core.pictures import CONVERTED, for_model
 from app.core.models import AIRequest, AIResponse, ModelInfo
 from app.core.model_system.package_inspector import is_embedding_name
 from app.core.model_system.transports import ModelTransport
@@ -28,6 +27,7 @@ from app.core.errors import RuntimeUnavailable
 from app.core.token_budget import PromptTooLong
 from app.core.turn import Turn, TurnStopped, open_url, turn_of
 from app.providers.base import AIProvider
+from app.reader.pictures import for_model
 
 _KNOCK = 0.3  # Seconds. An open port on the same computer accepts in far less, however busy its program is.
 
@@ -653,8 +653,7 @@ class LocalRuntimeProvider(AIProvider, ModelTransport):
             if not path.is_file():
                 raise ValueError(f"Not a file: {path}")
 
-            raw = for_model(path)[1] if path.suffix.lower() in CONVERTED else path.read_bytes()
-            images.append(base64.b64encode(raw).decode("ascii"))
+            images.append(base64.b64encode(for_model(path, turn_of(request.metadata))[1]).decode("ascii"))
 
         if images:
             message["images"] = images

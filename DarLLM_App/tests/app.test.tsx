@@ -1,11 +1,13 @@
+import { version } from '../package.json'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { type EngineStatus, CoreError, type MediaModel, type ModelList, type OfferedModel, type PluginInfo, type WebStatus } from '../src/core/client'
+import { type EngineStatus, CoreError, type MediaModel, type ModelList, type ModelWeight, type OfferedModel, type Placement, type PluginInfo, type WebStatus } from '../src/core/client'
+import { NEWS_VERSION } from '../src/news'
 import { TERMS_VERSION } from '../src/terms'
 import logo from '../src/logo.json'
 
-const fake = vi.hoisted(() => ({ calls: [] as [string, unknown][], sent: [] as unknown[], drop: (_: unknown) => {}, fail: {} as Record<string, string>, wait: {} as Record<string, Promise<void>>, profile: {} as Record<string, string>, discarded: [] as string[], offers: {} as ModelList, found: [] as OfferedModel[], plugin: {} as PluginInfo, links: [] as string[], media: {} as Record<string, string>, chats: [] as { id: string; title: string; asked?: string[] }[], mediaModels: [] as MediaModel[], icon: 'night', restarts: [] as unknown[], engine: {} as EngineStatus, web: { enabled: false, has_key: false } as WebStatus }))
+const fake = vi.hoisted(() => ({ calls: [] as [string, unknown][], sent: [] as unknown[], drop: (_: unknown) => {}, fail: {} as Record<string, string>, wait: {} as Record<string, Promise<void>>, profile: {} as Record<string, string>, discarded: [] as string[], offers: {} as ModelList, found: [] as OfferedModel[], plugin: {} as PluginInfo, links: [] as string[], media: {} as Record<string, string>, chats: [] as { id: string; title: string; asked?: string[] }[], mediaModels: [] as MediaModel[], icon: 'night', restarts: [] as unknown[], engine: {} as EngineStatus, placement: null as Placement | null, weight: null as ModelWeight | null, web: { enabled: false, has_key: false } as WebStatus }))
 vi.mock('../src/core', async (original) => ({
   ...(await original<typeof import('../src/core')>()),
   core: {
@@ -15,6 +17,9 @@ vi.mock('../src/core', async (original) => ({
       await fake.wait[method]
       if (fake.fail[method]) throw new CoreError(fake.fail[method], 'x')
       if (method === 'engine_status') return fake.engine
+      if (method === 'engine_placement') return { placement: fake.placement && { ...fake.placement } }
+      if (method === 'model_weight') return { weight: fake.weight }
+      if (method === 'retry_card') fake.placement = null
       const model = (id: string) => ({ id, name: `${id} • Local`, capabilities: ['chat'], source: id === 'other' ? 'models-folder' : 'ollama-store' })
       if (method === 'models') return { models: [model('m'), model('other'), { ...model('far'), name: 'far:cloud', provider: 'local-runtime', source: 'local-runtime', metadata: { installed_size_gb: 0.1, cloud: true } }] }
       if (method === 'main_model') return { model: model('m') }
@@ -96,6 +101,9 @@ beforeEach(() => {
   fake.calls.length = fake.sent.length = fake.discarded.length = 0
   fake.fail = {}
   fake.engine = { state: 'ready', model: 'm • Local' }
+  fake.placement = null
+  fake.weight = null
+  localStorage.removeItem('weight.closed')
   fake.wait = {}
   fake.links.length = 0
   fake.media = {}
@@ -124,6 +132,7 @@ beforeEach(() => {
     job: null,
   }
   localStorage.setItem('terms.agreed', TERMS_VERSION)
+  localStorage.setItem('news.seen', NEWS_VERSION)
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
 })
@@ -245,7 +254,7 @@ test('a colour changes the page at once, and the icon with a restart that keeps 
   expect(screen.queryByRole('button', { name: 'أعد التشغيل' })).toBeNull()
   await pick('خزامى')
   await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'أعد التشغيل' })))
-  expect(fake.restarts).toEqual([['lavender', { theme: 'lavender', 'updates.off': '', 'updates.closed': '', 'suggestions.off': '', 'no_model.closed': '', 'terms.agreed': TERMS_VERSION, draft: 'مسودة' }]])
+  expect(fake.restarts).toEqual([['lavender', { theme: 'lavender', 'updates.off': '', 'updates.closed': '', 'suggestions.off': '', 'no_model.closed': '', 'weight.closed': '', 'terms.agreed': TERMS_VERSION, 'news.seen': NEWS_VERSION, draft: 'مسودة' }]])
   unmount()
   render(<App />)
   expect(((await screen.findByRole('textbox', { name: 'رسالتك' })) as HTMLTextAreaElement).value).toBe('مسودة')
@@ -281,6 +290,40 @@ test('the user agrees, downloads a model, sees it arrive and uses it', async () 
   Object.assign(fake.offers.models[0]!, { done: 4e9, model_id: 'gguf:gemma/Gemma' })
   fireEvent.click(await screen.findByRole('button', { name: 'استخدمه' }, { timeout: 3000 }))
   await waitFor(() => expect(fake.calls).toContainEqual(['set_main_model', { model_id: 'gguf:gemma/Gemma' }]))
+})
+
+test('a heavy model asks first while the specs are not read', async () => {
+  const { App } = await import('../src/App')
+  fake.offers.allowed = false
+  fake.offers.device = null
+  Object.assign(fake.offers.models[0]!, { fast: null, best: false, heavy: true, memory: 19.9e9 })
+  render(<App />)
+  await screen.findByText('m')
+  fireEvent.click(screen.getByRole('button', { name: 'المودلات' }))
+  const calls = (name: string) => fake.calls.filter(([method]) => method === name)
+  fireEvent.click(await screen.findByRole('button', { name: 'نزله' }))
+  screen.getByRole('group', { name: 'المودل ثقيل' })
+  fireEvent.click(screen.getByRole('button', { name: 'خلاص' }))
+  expect(screen.queryByRole('group', { name: 'المودل ثقيل' })).toBeNull()
+  expect(calls('download_model')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: 'نزله' }))
+  fireEvent.click(screen.getByRole('button', { name: 'نزله على كل حال' }))
+  await waitFor(() => expect(calls('download_model')).toHaveLength(1))
+  expect(calls('allow_device_specs')).toHaveLength(0)
+})
+
+test('from a heavy model the user can let the specs be read', async () => {
+  const { App } = await import('../src/App')
+  fake.offers.allowed = false
+  fake.offers.device = null
+  Object.assign(fake.offers.models[0]!, { fast: null, best: false, heavy: true, memory: 19.9e9 })
+  render(<App />)
+  await screen.findByText('m')
+  fireEvent.click(screen.getByRole('button', { name: 'المودلات' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'نزله' }))
+  fireEvent.click(screen.getByRole('button', { name: 'اسمح وشف اللي يناسبني' }))
+  await waitFor(() => expect(fake.calls).toContainEqual(['allow_device_specs', { allowed: true }]))
+  expect(fake.calls.some(([method]) => method === 'download_model')).toBe(false)
 })
 
 test('a download that failed says why and can go on', async () => {
@@ -673,3 +716,204 @@ test('the start screen suggests by the conversations, fills the box without losi
   expect(localStorage.getItem('suggestions.off')).toBe('1')
   localStorage.clear()
 })
+
+const placed = (now: Partial<Placement>): Placement => ({ state: 'card', reason: null, card: 'RX 9070 XT', card_bytes: 8e9, ram_bytes: 0, spilled_bytes: 0, held_bytes: 0, pictures_on_card: false, ...now })
+
+test('the models screen says how much of the model is on the graphics card', async () => {
+  fake.placement = placed({ state: 'split', reason: 'no_room', card_bytes: 8e9, ram_bytes: 12e9 })
+  const { App } = await import('../src/App')
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: '40% على كرت الشاشة' }))
+  const said = (await screen.findByText(/شغال الحين على الاثنين/)).textContent
+  expect(said).toMatch(/8\.0 GB على كرت الشاشة RX 9070 XT، و12\.0 GB على الرام.*فالرد أبطأ/)
+  expect(screen.getByRole('img', { name: /40% على كرت الشاشة/ })).toBeTruthy()
+})
+
+test('a full card whose memory Windows moved to the RAM is not called all on the card', async () => {
+  fake.placement = placed({ spilled_bytes: 2.5e9 })
+  const { App } = await import('../src/App')
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'على الكرت والرام' }))
+  expect((await screen.findByText(/نقل ويندوز/)).textContent).toContain('2.5 GB')
+  expect(screen.queryByText(/كله على كرت الشاشة/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'جرب الكرت من جديد' })).toBeTruthy()
+})
+
+test('a slow answer says where the model is before its first word', async () => {
+  let answered = () => {}
+  const { core } = await import('../src/core')
+  vi.spyOn(core, 'stream').mockImplementationOnce(() => new Promise<void>((done) => (answered = done)))
+  const { App } = await import('../src/App')
+  render(<App />)
+  await screen.findByText('m')
+  const box = screen.getByRole('textbox', { name: /رسالت/ })
+  fireEvent.change(box, { target: { value: 'هلا' } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+  await screen.findByRole('button', { name: 'وقف الرد' })
+  fake.placement = placed({ state: 'cpu', reason: 'failed', card_bytes: 0, ram_bytes: 8e9 })
+  await screen.findByRole('button', { name: 'على المعالج' }, { timeout: 4000 })
+  await act(async () => answered())
+})
+
+test('nothing is said about the card before the model is loaded', async () => {
+  const { App } = await import('../src/App')
+  render(<App />)
+  await screen.findByText('m')
+  await waitFor(() => expect(fake.calls.map(([method]) => method)).toContain('engine_placement'))
+  expect(screen.queryByText(/كرت الشاشة|على المعالج/)).toBeNull()
+})
+
+test('a model that fell back to the processor is told, and the card can be tried again', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  fake.placement = placed({ state: 'cpu', reason: 'failed', card_bytes: 0, ram_bytes: 8e9 })
+  const { App } = await import('../src/App')
+  render(<App />)
+  await screen.findByText(/ما اشتغل المودل على كرت الشاشة/)
+  expect(screen.getByRole('button', { name: 'على المعالج' })).toBeTruthy()
+  fake.fail.retry_card = 'model_busy'
+  fireEvent.click(screen.getByRole('button', { name: 'جرب الكرت من جديد' }))
+  await screen.findByText(/المودل مشغول الحين/)
+  fake.fail = {}
+  fireEvent.click(screen.getByRole('button', { name: 'جرب الكرت من جديد' }))
+  await waitFor(() => expect(screen.queryByText(/ما اشتغل المودل على كرت الشاشة/)).toBeNull())
+  expect(screen.queryByRole('button', { name: 'على المعالج' })).toBeNull()
+})
+
+test('the note about the card can be closed, and a computer without a card gets none', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  fake.placement = placed({ state: 'cpu', reason: 'no_room', card_bytes: 0, ram_bytes: 8e9 })
+  const { App } = await import('../src/App')
+  const first = render(<App />)
+  await screen.findByText(/ما فيها مكان للمودل/)
+  fireEvent.click(screen.getByRole('button', { name: 'سكر تنبيه كرت الشاشة' }))
+  await waitFor(() => expect(screen.queryByText(/ما فيها مكان للمودل/)).toBeNull())
+  first.unmount()
+  fake.placement = placed({ state: 'cpu', reason: 'no_card', card: null, card_bytes: 0, ram_bytes: 8e9 })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'على المعالج' }))
+  await screen.findByText(/ما لقى كرت شاشة/)
+  expect(screen.queryByRole('button', { name: 'جرب الكرت من جديد' })).toBeNull()
+})
+
+test('a model on the processor says what the engine still keeps on the card', async () => {
+  fake.placement = placed({ state: 'cpu', reason: 'no_room', card_bytes: 0, ram_bytes: 8e9, held_bytes: 1.34e9, pictures_on_card: true })
+  const { App } = await import('../src/App')
+  const first = render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'على المعالج' }))
+  expect((await screen.findByText(/لسا ماخذ/)).textContent).toMatch(/1\.3 GB من ذاكرة الكرت، عشان يشوف الصور ويقرا/)
+  first.unmount()
+  fake.placement = placed({ state: 'cpu', reason: 'no_room', card_bytes: 0, ram_bytes: 8e9, held_bytes: 3e8 })
+  const second = render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'على المعالج' }))
+  expect((await screen.findByText(/لسا ماخذ/)).textContent).toMatch(/300\.0 MB من ذاكرة الكرت، عشان يقرا/)
+  second.unmount()
+  fake.placement = placed({ state: 'cpu', reason: 'no_room', card_bytes: 0, ram_bytes: 8e9, held_bytes: 1e6 })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'على المعالج' }))
+  await screen.findByText(/ما فيها مكان للمودل/)
+  expect(screen.queryByText(/لسا ماخذ/)).toBeNull()
+})
+
+const heavy = (now: Partial<ModelWeight> = {}): ModelWeight => ({ model_id: 'm', state: 'too_big', memory: 19.9e9, room: 11.9e9, ...now })
+const still = () => vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+
+test('a model too big for the computer is told in the chat, once for each model', async () => {
+  still()
+  fake.weight = heavy()
+  const { App } = await import('../src/App')
+  const first = render(<App />)
+  expect((await screen.findByText(/أكبر من جهازك/)).textContent).toMatch(/19\.9 GB، وجهازك يقدر يعطيه حوالي 11\.9 GB/)
+  fireEvent.click(screen.getByRole('button', { name: 'اختر مودل أخف' }))
+  await screen.findByRole('heading', { name: 'المودلات' })
+  await waitFor(() => expect(screen.queryByText(/وجهازك يقدر يعطيه/)).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: /ارجع للمحادثة/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'سكر تنبيه المودل الثقيل' }))
+  await waitFor(() => expect(screen.queryByText(/أكبر من جهازك/)).toBeNull())
+  first.unmount()
+  const again = render(<App />)
+  await screen.findByText('m')
+  await waitFor(() => expect(fake.calls.filter(([method]) => method === 'model_weight').length).toBeGreaterThan(2))
+  expect(screen.queryByText(/أكبر من جهازك/)).toBeNull()
+  again.unmount()
+  fake.weight = heavy({ model_id: 'other', state: 'slow' })
+  render(<App />)
+  await screen.findByText(/الذاكرة تكفيه، بس الرد بيكون بطيء/)
+})
+
+test('a model that is all on the card is not called heavy, but one that Windows moved is', async () => {
+  still()
+  fake.weight = heavy()
+  fake.placement = placed({})
+  const { App } = await import('../src/App')
+  const first = render(<App />)
+  await screen.findByRole('button', { name: 'على كرت الشاشة' })
+  await waitFor(() => expect(screen.queryByText(/أكبر من جهازك/)).toBeNull())
+  first.unmount()
+  fake.placement = placed({ spilled_bytes: 2.5e9 })
+  render(<App />)
+  await screen.findByText(/أكبر من جهازك/)
+})
+
+test('closing "I do not know your device" does not hide "too big for it"', async () => {
+  still()
+  fake.weight = heavy({ state: 'maybe', room: null })
+  const { App } = await import('../src/App')
+  const first = render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'سكر تنبيه المودل الثقيل' }))
+  await waitFor(() => expect(screen.queryByText(/ما أدري عن جهازك/)).toBeNull())
+  first.unmount()
+  fake.weight = heavy()
+  render(<App />)
+  await screen.findByText(/أكبر من جهازك/)
+})
+
+test('without the specs the card has no name, and the sentence is still whole', async () => {
+  fake.placement = placed({ card: null })
+  const { App } = await import('../src/App')
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'على كرت الشاشة' }))
+  expect((await screen.findByText(/شغال الحين كله/)).textContent).toBe('المودل شغال الحين كله على كرت الشاشة.')
+})
+
+test('without the specs a heavy model offers to read them, and then says how it is', async () => {
+  still()
+  fake.weight = heavy({ state: 'maybe', room: null })
+  const { App } = await import('../src/App')
+  render(<App />)
+  await screen.findByText(/ما أدري عن جهازك/)
+  fake.weight = heavy({ state: 'fine' })
+  fireEvent.click(screen.getByRole('button', { name: 'اسمح وتأكد' }))
+  await waitFor(() => expect(screen.queryByText(/ما أدري عن جهازك/)).toBeNull())
+  expect(fake.calls).toContainEqual(['allow_device_specs', { allowed: true }])
+})
+
+test('after an update what is new shows until it is closed, and stays in the settings', async () => {
+  localStorage.setItem('terms.agreed', 'an older version')
+  localStorage.removeItem('news.seen')
+  const { App } = await import('../src/App')
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: 'موافق، ابدأ' }))
+  expect(within(await screen.findByRole('dialog', { name: 'وش الجديد' })).getByText('بلغ عن مشكلة')).toBeTruthy()
+  cleanup()
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: 'تمام' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  cleanup()
+  render(<App />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'الإعدادات' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'وش الجديد في نسختك' }))
+  expect(screen.getByRole('dialog', { name: 'وش الجديد' })).toBeTruthy()
+})
+
+test('who starts with this version is not told what is new', async () => {
+  localStorage.removeItem('terms.agreed')
+  localStorage.removeItem('news.seen')
+  const { App } = await import('../src/App')
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: 'موافق، ابدأ' }))
+  await screen.findByRole('button', { name: 'الإعدادات' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('the news are about this version', () => expect(NEWS_VERSION).toBe(version))

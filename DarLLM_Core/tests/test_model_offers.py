@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from app.core.errors import DiskFull, ModelBusy, NotAModel
+from app.core.model_offers import ModelOffers
 from app.core.model_system import catalog as catalogs
 from app.core.model_system import downloads
 from app.core.model_system.catalog import GB, CatalogFile, CatalogModel, best, fit, parse_catalog
@@ -309,6 +310,25 @@ def test_a_list_that_cannot_be_reached_falls_back(monkeypatch, url):
     assert catalogs.load_catalog()
 
 
+def test_without_the_specs_the_heavy_ones_come_last(tmp_path):
+    offers = ModelOffers(tmp_path / "models", tmp_path / "engine", tmp_path, lambda: None)
+    offers.allow(False)
+    shown = offers.listing(set())["models"]
+    assert not shown[0]["heavy"]
+    assert [m["heavy"] for m in shown] == sorted(m["heavy"] for m in shown)
+    assert {m["id"] for m in shown if m["heavy"]} == {"qwen3.6-27b", "qwen3.6-35b-a3b", "gemma-4-26b-a4b"}
+
+
+def test_one_that_is_here_but_too_big_for_this_device_says_so(api, site, tmp_path):
+    huge = api.app.model_offers._catalog[0]
+    call(api, "allow_device_specs", allowed=True)
+    place = tmp_path / "models" / "huge"
+    place.mkdir(parents=True)
+    tiny_model(place / f"{huge.name}.gguf")
+    listing = call(api, "model_list")
+    assert [(m["id"], m["heavy"]) for m in listing["models"]] == [("tiny", False), ("huge", True)]
+
+
 # Through Core
 
 
@@ -346,7 +366,8 @@ def test_the_device_is_read_only_with_permission(api):
     call(api, "allow_device_specs", allowed=False)
     listing = call(api, "model_list")
     assert listing["allowed"] is False and not api.reads
-    assert [(m["id"], m["fast"], m["best"]) for m in listing["models"]] == [("huge", None, False), ("tiny", None, False)]
+    assert [(m["id"], m["fast"], m["best"]) for m in listing["models"]] == [("tiny", None, False), ("huge", None, False)]
+    assert [(m["memory"], m["heavy"]) for m in listing["models"]] == [(2 * GB, False), (900 * GB, True)]
     call(api, "allow_device_specs", allowed=True)
     listing = call(api, "model_list")
     call(api, "model_list")

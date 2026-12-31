@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { StreamEvent } from '../src/core/client'
 
@@ -20,7 +21,9 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: vi.fn() }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
 
-const { tauriClient } = await import('../src/core/tauri')
+vi.mock('../src-tauri/src/report_source.json', () => ({ relay: 'https://reports.example/' }))
+
+const { phoneClient, tauriClient } = await import('../src/core/tauri')
 const request = { conversationId: 'c1', message: 'هلا', attachments: ['/w/a'], confirmed: ['id'], mode: 'image:wide' as const }
 
 /** Runs one stream; `script` plays the part of the window. */
@@ -89,4 +92,70 @@ test('an error keeps its code, from the stream and from the window', async () =>
     throw 'plain text'
   }
   await expect(tauriClient.call('models')).rejects.toMatchObject({ code: 'core_error', message: 'plain text' })
+})
+
+/** Every command of the window, with the names it wants, read from its own code. Those that may be missing end with "?". */
+function commands() {
+  const place = new URL('../src-tauri/src/', import.meta.url)
+  const files = readdirSync(place, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.rs'))
+  const found: Record<string, Record<string, string[]>> = { desktop: {}, phone: {} }
+  const listed = (file: string) => /generate_handler!\[([^\]]*)\]/.exec(readFileSync(new URL(file, place), 'utf8'))![1]!.split(',').map((name) => name.trim()).filter(Boolean)
+  const declared = (file: string) => {
+    const names: Record<string, string[]> = {}
+    for (const [, name, inside] of readFileSync(new URL(file, place), 'utf8').replace(/\/\/.*$/gm, '').matchAll(/#\[tauri::command[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub )?(?:async )?fn (\w+)[^(]*\(([^)]*(?:\(\)[^)]*)*)\)/g)) {
+      names[name!] = inside!
+        .split(/,\s*(?=(?:mut )?\w+: )/)
+        .map((part) => part.trim().replace(/^mut /, '').replace(/,$/, ''))
+        .filter((part) => part && !/: *(tauri::)?(State|Lent|AppHandle|Window|WebviewWindow)\b/.test(part))
+        .map((part) => part.split(':')[0]!.replace(/_(\w)/g, (_, letter) => letter.toUpperCase()) + (/: *Option</.test(part) ? '?' : ''))
+    }
+    return names
+  }
+  for (const [side, main] of [['desktop', 'desktop.rs'], ['phone', 'mobile.rs']] as const) {
+    for (const entry of listed(main)) {
+      const [module, name] = entry.includes('::') ? entry.split('::') : [main.slice(0, -3), entry]
+      const file = files.find((path) => path === `${module}.rs`)!
+      found[side]![name!] = declared(file)[name!]!
+    }
+  }
+  return found
+}
+
+test('every button asks for a command that the window has, with the names it knows', async () => {
+  window.run = async () => null
+  const [computer, phone] = [tauriClient, phoneClient]
+  const report = { id: 'i', kind: 'idea', text: 'x' } as const
+  const edit = { message: 3 } as any
+  const all: Record<string, (() => unknown)[]> = {
+    desktop: [
+      () => computer.start(), () => computer.call('models'), () => computer.pickAttachments(), () => computer.discardAttachments(['a']), () => computer.keepAttachments(['a']),
+      () => computer.openAttachment('a'), () => computer.saveAttachment('a'), () => computer.openPlace('models' as any), () => computer.addModelFiles(), () => computer.appIcon(),
+      () => computer.restartWithIcon('night' as any, {}), () => computer.updates!.status(), () => computer.updates!.check(), () => computer.updates!.download(), () => computer.updates!.stop(),
+      () => computer.updates!.install({}), () => computer.reports!.status(), () => computer.reports!.send(report), () => computer.phones!.status(), () => computer.phones!.turn(true),
+      () => computer.phones!.invite(), () => computer.phones!.cancel(), () => computer.phones!.stop(), () => computer.phones!.remove('p'),
+    ],
+    phone: [
+      () => phone.start(), () => phone.call('models'), () => phone.computer!.status(true), () => phone.computer!.name('c'), () => phone.computer!.pair('c'), () => phone.computer!.forget(),
+      () => phone.setWindowTheme('dark' as any, 'dark' as any, 'none'), () => phone.appIcon(), () => phone.restartWithIcon('night' as any, {}), () => phone.updates!.install({}), () => phone.reports!.send(report),
+    ],
+  }
+  const known = commands()
+  for (const [side, buttons] of Object.entries(all)) {
+    window.calls.length = 0
+    for (const button of buttons) await button()
+    const abort = new AbortController()
+    const answer = (side === 'phone' ? phone : computer).stream({ ...request, edit }, () => {}, abort.signal)
+    abort.abort()
+    await answer
+    expect(window.calls.length).toBe(buttons.length + 2)
+    for (const [command, args] of window.calls) {
+      const wanted = known[side]![command]
+      expect(wanted, `${side} has no ${command}`).toBeDefined()
+      const given = Object.keys(args ?? {}).filter((name) => args[name] !== undefined)
+      // Both sides get the same question, and each takes what it uses. An update on the phone leaves the page's settings alone.
+      if (command !== 'chat_stream' && !(side === 'phone' && command === 'update_install')) expect(given.filter((name) => !wanted!.includes(name) && !wanted!.includes(`${name}?`)), `${side} ${command} does not know these`).toEqual([])
+      expect(wanted!.filter((name) => !name.endsWith('?') && !given.includes(name)), `${side} ${command} misses these`).toEqual([])
+    }
+    expect(window.calls.find(([command]) => command === 'chat_stream')![1].edit).toBe(edit)
+  }
 })

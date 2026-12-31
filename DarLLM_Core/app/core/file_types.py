@@ -1,16 +1,6 @@
 """Facts about files that several parts of Core must agree on."""
 from __future__ import annotations
 
-import logging
-
-try:
-    import pi_heif
-except ImportError:
-    pi_heif = None
-    logging.getLogger(__name__).warning("pi-heif is not installed, so HEIC pictures cannot be opened.")
-else:
-    pi_heif.register_heif_opener()  # Pillow does not open the pictures of an iPhone by itself.
-
 # The kinds a vision model receives as a picture instead of text.
 IMAGE_EXTENSIONS = frozenset({
     ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".heic", ".heif", ".avif", ".tif", ".tiff",
@@ -20,9 +10,14 @@ RECORDINGS = frozenset({
     ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".wma", ".amr", ".3gp",
     ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv",
 })
-# Only these decoders may open a picture; Pillow knows many more, some rarely tested.
-IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "GIF", "AVIF", "TIFF", *(("HEIF",) if pi_heif else ()))
+_TAR = frozenset({".tar", ".tgz", ".tbz2", ".txz", ".gz", ".bz2", ".xz"})
+ARCHIVES = frozenset({".zip", ".7z", ".rar", *_TAR})
+FROM_PICTURE = "(read from a picture)"
+FROM_RECORDING = "(written down from a recording)"
+TRUNCATED = "\n… [cut here: the rest of this file did not fit]"
 
+GAP = "[… a part that is not shown …]"
+NOT_READ = "not read:"  # In the list of an archive.
 
 MAX_PIXELS = 120_000_000  # More than any phone takes; a tiny file can claim far more.
 

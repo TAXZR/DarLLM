@@ -8,16 +8,15 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from app.core.archive_text import ARCHIVES
-from app.core.attachment_text import read_text
 from app.core.config import get_config
-from app.core.file_types import RECORDINGS
-from app.core.ocr import Ocr
+from app.core.file_types import ARCHIVES, FROM_RECORDING, RECORDINGS, TRUNCATED, UnreadableFile
+from app.core.languages import languages_ready
 from app.core.passages import LongText, Query, choose, terms
-from app.core.pdf_engine import PDFEngine
 from app.core.store_recovery import atomic_write_text
 from app.core.turn import Turn
 from app.media.listen import Listener
+from app.reader.box import ReaderStopped
+from app.reader.client import ask
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +33,9 @@ def _owner(path: Path) -> str:
 class FileReader:
     """Reading a long PDF or a scan takes a while, and every question about it needs the text."""
 
-    def __init__(self, data_dir: Path, pdf_engine: PDFEngine, ocr: Ocr, listener: Listener | None = None) -> None:
+    def __init__(self, data_dir: Path, languages: Path, listener: Listener | None = None) -> None:
         self.folder = Path(data_dir) / "data" / "file_text"
-        self.pdf_engine = pdf_engine
-        self.ocr = ocr
+        self.languages = Path(languages)  # Of the scan reader.
         self.listener = listener
         self._indexes: OrderedDict[str, LongText] = OrderedDict()
         for old in self.folder.glob("*.txt"):
@@ -55,9 +53,11 @@ class FileReader:
             pass
         except (OSError, UnicodeDecodeError):
             logger.warning("The kept text of a file could not be read.", exc_info=True)
-        text = read_text(
-            path, self.pdf_engine, limit, self.ocr, turn, listen=self.listener.write_down if self.listener else None
-        )
+        try:
+            text = self._read(path, limit, turn)
+        except ReaderStopped as exc:  # The app itself says this, as a model might leave it out.
+            turn.report("unread", 0, unread={"name": path.name, "code": exc.code})
+            raise
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             atomic_write_text(kept, text)
@@ -65,6 +65,18 @@ class FileReader:
         except (OSError, UnicodeEncodeError):
             logger.warning("The text of a file could not be kept.", exc_info=True)
         return text
+
+    def _read(self, path: Path, limit: int, turn: Turn) -> str:
+        if path.suffix.lower() not in RECORDINGS:
+            languages = [self.languages] if languages_ready(self.languages) else []
+            text = ask("text", [path], turn=turn, folders=languages, limit=limit, languages=str(self.languages))
+            if not isinstance(text, str):
+                raise UnreadableFile("damaged", "The file is damaged or could not be opened.")
+            return text[:limit + len(TRUNCATED)]
+        if self.listener is None:
+            raise UnreadableFile("recording", "It is a recording, and nothing here can listen.")
+        text = f"{FROM_RECORDING}\n{self.listener.write_down(path, turn)}".strip()
+        return text[:limit].rstrip() + TRUNCATED if len(text) > limit else text
 
     def kept(self, path: Path) -> str | None:
         """Return the text of a file that was already read, without reading it."""
@@ -81,7 +93,7 @@ class FileReader:
 
     def _kept(self, path: Path, limit: int) -> Path:
         about = path.stat()
-        helper = path.suffix.lower() in {".pdf", *ARCHIVES} and self.ocr.installed
+        helper = path.suffix.lower() in {".pdf", *ARCHIVES} and languages_ready(self.languages)
         if path.suffix.lower() in RECORDINGS and self.listener:
             helper = self.listener.model_id
         key = f"{VERSION}|{path}|{about.st_size}|{about.st_mtime_ns}|{limit}|{helper}"

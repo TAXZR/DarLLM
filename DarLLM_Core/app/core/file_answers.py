@@ -1,7 +1,6 @@
 """Answers that are files: a picture that was drawn, or files that were changed. Also what happens to them later."""
 from __future__ import annotations
 
-import io
 import logging
 import re
 import shutil
@@ -9,8 +8,6 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-from PIL import Image
 
 from app.core.errors import NoChatModel
 from app.core.file_types import IMAGE_EXTENSIONS
@@ -55,10 +52,12 @@ class FileAnswers:
         folder = self.folder.resolve()
         return path.parent if path.parent.parent == folder else None
 
-    def store_unanswered(self, message: str, attachments: list[str] | None, conversation_id: str | None) -> None:
+    def store_unanswered(
+        self, message: str, attachments: list[str] | None, conversation_id: str | None, mode: str = "auto"
+    ) -> None:
         """Keep a message that was stopped before its answer began, so that neither it nor its files are lost."""
         files = [self.stored(path) for path in self.app.prepare_attachments(attachments)]
-        self.app.conversations.add_message("user", message, conversation_id, files=files)
+        self.app.conversations.add_message("user", message, conversation_id, files=files, mode=mode if mode in draw.MODES else None)
 
     def draw(
         self, message: str, attachments: list[str] | None, shape: str, conversation_id: str | None, turn: Turn
@@ -73,7 +72,9 @@ class FileAnswers:
             chat_model = None
         model = draw.check(self.app.media, message, pictures, len(pictures) < len(files), chat_model is not None)
         earlier = self.app.conversations.last_answer(conversation_id)
-        self.app.conversations.add_message("user", message, conversation_id, files=[self.stored(path) for path in files])
+        self.app.conversations.add_message(
+            "user", message, conversation_id, files=[self.stored(path) for path in files], mode=f"image:{shape}"
+        )
         try:
             prompt = message
             if chat_model and (not message.isascii() or draw.refers_back(message, earlier)):
@@ -83,20 +84,29 @@ class FileAnswers:
                     lambda request: self.app.router.run_stream(request, chat_model), message, turn, model.english,
                     change=bool(pictures), earlier=earlier,
                 )
-            self._free_chat_memory(chat_model)
             target = self.folder / uuid.uuid4().hex[:16] / "image.png"
-            draw.draw(self.app.media, model, prompt, shape, pictures[0] if pictures else None, target, turn)
+            with self.app.router.gate.alone(turn):
+                self._free_chat_memory(chat_model)
+                draw.draw(self.app.media, model, prompt, shape, pictures[0] if pictures else None, target, turn)
         except TurnStopped:
             return
         self.app.conversations.add_message("assistant", PICTURE_ANSWER, conversation_id, files=[self.stored(target)])
         turn.report("files", 1, 1, files=[{"path": str(target), "name": target.name}])
         yield PICTURE_ANSWER
 
+    def sent_with(self, question: dict, answer: dict | None) -> dict:
+        """Return the files and the mode of a stored question, to send it again with other words."""
+        workspace = self.app.path_policy.workspace
+        # Until 1.0.0 a question did not say that it asked for a picture, but its answer does.
+        drawn = answer and answer.get("content") == PICTURE_ANSWER and answer.get("files")
+        return {
+            "attachments": [str(workspace / item["path"]) for item in question.get("files") or [] if item.get("path")],
+            "mode": question.get("mode") or ("image:square" if drawn else "auto"),
+        }
+
     def _free_chat_memory(self, chat_model: str | None) -> None:
         """A picture needs the memory that the chat model holds. The model comes back with the next question."""
-        loaded = self.app.llama_server.loaded()
-        if loaded:
-            self.app.llama_server.unload(loaded.model)
+        self.app.llama_server.free()
         # Ollama keeps its model for minutes after an answer.
         if getattr(self.app.model_manager.models.get(chat_model), "provider", "") == "local-runtime":
             self.app.local_runtime.unload(chat_model)
@@ -126,7 +136,8 @@ class FileAnswers:
         turn.report("edit_words", 0)
         model_id = self.app.brain.resolve_main_model()
         return words.read(
-            lambda request: self.app.router.run_stream(request, model_id), message, list(map(self.app.file_tools.describe, files)), turn
+            lambda request: self.app.router.run_stream(request, model_id), message,
+            [self.app.file_tools.describe(path, turn) for path in files], turn,
         )
 
     def edit(
@@ -153,8 +164,9 @@ class FileAnswers:
 
         The next one takes its place, because no conversation shows it.
         """
-        with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
-            image.verify()
+        # It is only kept here. What opens it later is the program that the user chooses.
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") or b"IEND" not in png[-12:]:
+            raise ValueError("This is not a whole PNG picture.")
         name = " ".join(re.sub(r'[\x00-\x1f<>:"/\\|?*]', " ", title).split())[:60].strip(". ") or "mind map"
         self.forget_picture()
         target = self._to_save / f"{name}.png"

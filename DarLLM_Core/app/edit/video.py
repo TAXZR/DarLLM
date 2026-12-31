@@ -11,17 +11,21 @@ from typing import Any
 from app.core.errors import DiskFull, ModelBusy
 from app.core.model_system.downloads import Job
 from app.core.turn import Turn
+from app.edit.boxed import explained
 from app.edit.steps import SOUNDS, EditProblem
 from app.media import engines
 from app.media.catalog import Engine
 from app.media.engine_downloads import EngineDownloads
-from app.media.programs import run
+from app.reader.box import GB, Box
+from app.reader.client import move
 
 logger = logging.getLogger(__name__)
 
 # What a file may turn out to be, whatever its name says. Playlists are missing on
 # purpose: they make FFmpeg open other files and addresses.
 _READERS = "mov,mp4,m4a,3gp,matroska,webm,avi,asf,mp3,wav,w64,ogg,flac,aac,amr,amrnb,amrwb,gif,mpeg,mpegts"
+_SOURCE = "the file"  # Where it lies is known only inside the box.
+_INPUT = ["-protocol_whitelist", "file,pipe", "-format_whitelist", _READERS, "-i", _SOURCE]
 _DURATION = re.compile(r"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)")
 _VIDEO = re.compile(r"Stream #0:\d+.*?: Video: (\w+)(.*)")
 _SOUND = re.compile(r"Stream #0:\d+.*?: Audio: (\w+)")
@@ -93,20 +97,23 @@ class Editor:
         if os.name != "nt" and self.program.is_file():
             self.program.chmod(0o755)
 
-    def _run(self, arguments: list[str | Path], work: Path, seconds: float = 0, share: tuple[float, float] = (0, 1)) -> tuple[int, str]:
+    def _run(self, box: Box, arguments: list[str | Path], seconds: float = 0, share: tuple[float, float] = (0, 1)) -> tuple[int, str]:
         def progress(line: str) -> None:
             if seconds and line.startswith("out_time_us=") and line[12:].isdecimal():
                 part = min(1.0, int(line[12:]) / 1e6 / seconds)
                 self.turn.report("edit_video", int(100 * (share[0] + part * share[1])), 100)
 
-        return run([self.program, "-hide_banner", "-nostdin", *arguments], work, self.turn, engine=self.folder, on_line=progress)
+        return box.run(
+            [self.program, "-hide_banner", "-nostdin", *(box.files[0] if part is _SOURCE else part for part in arguments)],
+            self.turn, memory=8 * GB, quiet=300, on_line=progress, libraries=self.folder,
+        )
 
-    @staticmethod
-    def _input(path: Path) -> list[str | Path]:
-        return ["-protocol_whitelist", "file,pipe", "-format_whitelist", _READERS, "-i", path]
+    def _box(self, path: Path) -> Box:
+        return Box([path], programs=[self.folder])
 
     def look(self, path: Path) -> About:
-        _, said = self._run(self._input(path), path.parent)
+        with explained(path), self._box(path) as box:
+            _, said = self._run(box, _INPUT)
         # Songs carry their cover as a video of one picture.
         streams = [line for line in said.splitlines() if "attached pic" not in line]
         video = next(filter(None, map(_VIDEO.search, streams)), None)
@@ -122,7 +129,7 @@ class Editor:
             bool(re.search(r"\byuvj?420p\b", details)), next((name for name in _HDR if name in details), ""),
         )
 
-    def change(self, path: Path, target: Path, about: About, step: dict[str, Any], work: Path) -> float:
+    def change(self, path: Path, target: Path, about: About, step: dict[str, Any]) -> float:
         """Cut, turn, resize and convert as ``step`` says, and return the length of the result in seconds."""
         name = target.suffix[1:]
         if name in SOUNDS and not about.sound:
@@ -135,7 +142,7 @@ class Editor:
         length = max(0.0, end - begin)
         cut = "start" in step or "end" in step
         # Before the input it jumps there at once, and is still exact when the picture is made anew.
-        place = [*(["-ss", f"{begin:.3f}"] if begin else []), *self._input(path)]
+        place = [*(["-ss", f"{begin:.3f}"] if begin else []), *_INPUT]
         # After the input, because a length there counts what comes out.
         if cut:
             # Without a known length or end, it goes on to where the file ends.
@@ -160,7 +167,7 @@ class Editor:
                 shape = ",".join([*_turned(step), *_tone(about), _scaled(step.get("height"))])
                 picture = ["-vf", shape, *_picture_codec(name)]
             arguments = [*place, "-map", "0:v:0", *picture, *self._sound(name, about, bool(quiet), cut)]
-        self._make(arguments, target, work, length)
+        self._make(path, [arguments], target, length)
         return length
 
     @staticmethod
@@ -173,9 +180,9 @@ class Editor:
             return ["-map", "0:a:0", "-c:a", "copy"]
         return ["-map", "0:a:0", "-c:a", "aac", "-ac", "2", "-b:a", f"{rate}k"]
 
-    def compress(self, path: Path, target: Path, about: About, level: str, most: int | None, work: Path) -> None:
+    def compress(self, path: Path, target: Path, about: About, level: str, most: int | None) -> None:
         crf, height, rate = _LEVELS[level]
-        place = self._input(path)
+        place = _INPUT
         if not about.video:
             if most:
                 rate = min(160, int(most * 8 / 1000 / max(about.seconds, 1) * 0.96))
@@ -183,13 +190,13 @@ class Editor:
                     raise EditProblem("ما أقدر أوصله لهالحجم ويبقى مسموع. جرب حجم أكبر، أو قص منه.")
             sound = ["-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", f"{rate}k"]
             # A voice needs one side only. At such rates two sides would sound worse.
-            self._make([*place, *sound, *(["-ac", "1"] if rate <= 64 else ["-ac", "2"])], target, work, about.seconds)
+            self._make(path, [[*place, *sound, *(["-ac", "1"] if rate <= 64 else ["-ac", "2"])]], target, about.seconds)
             return
         turned = _tone(about)
         if not most:
             shape = ",".join([*turned, _scaled(height)])
-            self._make([*place, "-map", "0:v:0", "-vf", shape, *_picture_codec("mp4", crf),
-                        *self._sound("mp4", about, not about.sound, False, rate)], target, work, about.seconds)
+            self._make(path, [[*place, "-map", "0:v:0", "-vf", shape, *_picture_codec("mp4", crf),
+                               *self._sound("mp4", about, not about.sound, False, rate)]], target, about.seconds)
             return
         if not about.seconds:
             raise EditProblem("ما قدرت أعرف طول الفيديو، فما أقدر أحسب له حجم معين. جرب الضغط العادي.")
@@ -202,20 +209,29 @@ class Editor:
         picture = ["-map", "0:v:0", "-vf", ",".join([*turned, _scaled(height)]), "-c:v", "libx264", "-preset", "medium",
                    "-b:v", f"{left}k", "-pix_fmt", "yuv420p"]
         # The first pass learns where the difficult parts are, so the second one meets the size.
-        for number, more in (1, ["-an", "-f", "null"]), (2, self._sound("mp4", about, not about.sound, False, rate)):
-            result = "-" if number == 1 else target
-            self._make([*place, *picture, "-pass", str(number), "-passlogfile", "pass", *more], result, work, about.seconds,
-                       ((number - 1) * 0.5, 0.5))
+        self._make(path, [
+            [*place, *picture, "-pass", "1", "-passlogfile", "pass", "-an", "-f", "null"],
+            [*place, *picture, "-pass", "2", "-passlogfile", "pass", *self._sound("mp4", about, not about.sound, False, rate)],
+        ], target, about.seconds)
 
-    def _make(self, arguments: list, target: Path | str, work: Path, seconds: float, share: tuple[float, float] = (0, 1)) -> None:
-        self.turn.report("edit_video", int(100 * share[0]), 100)
-        ending = ["-movflags", "+faststart"] if str(target).endswith((".mp4", ".m4a")) else []
-        code, said = self._run(["-y", *arguments, "-sn", "-dn", *ending, "-progress", "pipe:1", "-nostats", target], work, seconds, share)
-        if code or isinstance(target, Path) and not (target.is_file() and target.stat().st_size):
-            logger.error("FFmpeg ended with %s:\n%s", code, said)
-            if "No space left" in said:
-                raise EditProblem("امتلى القرص قبل ما أخلص. فضي مساحة وجرب مرة ثانية.")
-            raise EditProblem("ما ضبط معي هالملف. ممكن فيه جزء خربان. التفاصيل في ملف السجل: logs\\darllm.log")
+    def _make(self, path: Path, runs: list[list[str]], target: Path, seconds: float) -> None:
+        """Do the runs one after the other. Only the last one makes the file."""
+        made, part = f"made{target.suffix}", 1 / len(runs)
+        ending = ["-movflags", "+faststart"] if target.suffix in {".mp4", ".m4a"} else []
+        with explained(path), self._box(path) as box:
+            for number, arguments in enumerate(runs):
+                last = number == len(runs) - 1
+                self.turn.report("edit_video", int(100 * number * part), 100)
+                code, said = self._run(
+                    box, ["-y", *arguments, "-sn", "-dn", *(ending if last else []), "-progress", "pipe:1", "-nostats", made if last else "-"],
+                    seconds, (number * part, part),
+                )
+                if code or last and not ((box.folder / made).is_file() and (box.folder / made).stat().st_size):
+                    logger.error("FFmpeg ended with %s:\n%s", code, said)
+                    if "No space left" in said:
+                        raise EditProblem("امتلى القرص قبل ما أخلص. فضي مساحة وجرب مرة ثانية.")
+                    raise EditProblem("ما ضبط معي هالملف. ممكن فيه جزء خربان. التفاصيل في ملف السجل: logs\\darllm.log")
+            move(box, made, target)
 
 
 def _span(seconds: float, step: dict[str, Any]) -> tuple[float, float]:

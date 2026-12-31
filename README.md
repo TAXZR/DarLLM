@@ -17,6 +17,7 @@
 | المحادثة مع نماذج GGUF، والبحث عنها في Hugging Face | ✓ | ✓ |
 | اقتراح النماذج المناسبة لمواصفات الجهاز | ✓ | ✓ |
 | بحث اختياري في الإنترنت مع عرض المصادر أسفل الإجابة | ✓ | ✓ |
+| استخدام نموذج الحاسوب من الجوال داخل شبكة المنزل، باتصال مشفّر | ✓ | ✓ |
 | تحديثات موقّعة رقميًا من هذه الصفحة | ✓ | ✓ |
 | قراءة ملفات PDF وWord وExcel والأكواد البرمجية والمستندات الممسوحة ضوئيًا والملفات المضغوطة | ✓ | |
 | تعديل ملفات PDF والصور والفيديو والصوت | ✓ | |
@@ -39,10 +40,12 @@
 
 ## الخصوصية
 
-لا يتطلب DarLLM إنشاء حساب، ولا يتتبع استخدامك، وليس له خادم يستقبل محادثاتك. ولا يخرج كلامك من جهازك إلا في حالتين، كلتاهما باختيارك:
+لا يتطلب DarLLM إنشاء حساب، ولا يتتبع استخدامك، وليس له خادم يستقبل محادثاتك. ولا يخرج كلامك من جهازك إلا في أربع حالات، كلها باختيارك:
 
 - **البحث في الإنترنت:** تُرسل كلمات البحث إلى خدمة [Tavily](https://www.tavily.com/privacy)، وقد تتضمن نص سؤالك.
 - **نماذج Ollama السحابية:** تعمل على خوادم Ollama، فتصل إليها محادثتك مع النموذج.
+- **نموذج حاسوبك من الجوال:** إذا ربطت الجوال بحاسوبك واخترت نموذجه، أُرسلت إليه محادثتك وذاكرتك مشفّرة داخل شبكتك المنزلية، ولا يحفظها الحاسوب في محادثاته.
+- **البلاغات:** إذا أرسلت بلاغًا من داخل التطبيق، نُشر نصه مع إصدار التطبيق والنظام في صفحة البلاغات العامة، من دون محادثاتك أو ملفاتك. ويمر عبر [خدمة صغيرة](relay/README.md) تابعة للتطبيق على Cloudflare.
 
 ويتصل التطبيق كذلك بـ Hugging Face وGitHub لتنزيل النماذج والمكوّنات والتحقق من التحديثات. يظهر النص الكامل للشروط والخصوصية عند أول تشغيل، وتجده لاحقًا في الإعدادات وفي [الشيفرة المصدرية](DarLLM_App/src/terms.ts).
 
@@ -56,7 +59,7 @@
 
 كُتب المحرك بلغة Python، والواجهة بـ React وTypeScript ضمن إطار [Tauri](https://tauri.app)، ومحرك نسخة Android بلغة Rust. ويتولى [llama.cpp](https://github.com/ggml-org/llama.cpp) تشغيل النماذج. تجد خطوات البناء والاختبار في [دليل التطوير](docs/DEVELOPMENT.md).
 
-للإبلاغ عن مشكلة، افتح بلاغًا في [صفحة البلاغات](https://github.com/TAXZR/DarLLM/issues) واذكر رقم الإصدار ونوع جهازك. الصفحة عامة، فلا تُدرج فيها محادثاتك أو معلوماتك الخاصة.
+للإبلاغ عن مشكلة، اضغط «بلغ عن مشكلة» داخل التطبيق، ولا يلزمك حساب. أو افتح بلاغًا في [صفحة البلاغات](https://github.com/TAXZR/DarLLM/issues) واذكر رقم الإصدار ونوع جهازك. الصفحة عامة، فلا تُدرج فيها محادثاتك أو معلوماتك الخاصة.
 
 ## الرخصة
 
@@ -80,6 +83,7 @@
 - Chat with GGUF models, and search for more on Hugging Face
 - Model suggestions that match your device
 - Optional web search, with sources listed under the answer
+- Use your computer's model from your phone on your home network, over an encrypted connection
 - Digitally signed updates from this page
 
 **On Windows only**
@@ -88,7 +92,7 @@
 - Generate images, transcribe speech, and turn text into speech
 - Mind maps, a step-by-step agent, and read-only access to the GitHub repositories you allow
 
-**Privacy.** No account and no tracking. What you write leaves your device in only two cases, both your choice: web search, which sends search terms (possibly your question itself) to [Tavily](https://www.tavily.com/privacy), and Ollama's cloud models, which run on Ollama's servers. The app also contacts Hugging Face and GitHub to download models and components and to check for updates.
+**Privacy.** No account and no tracking. What you write leaves your device in only four cases, all your choice: web search, which sends search terms (possibly your question itself) to [Tavily](https://www.tavily.com/privacy); Ollama's cloud models, which run on Ollama's servers; your own computer's model, if you pair your phone with it, which gets the chat encrypted inside your home network; and problem reports you send from the app, which are published on this repository's public issues page through a small service of ours on Cloudflare, without your chats or files. The app also contacts Hugging Face and GitHub to download models and components and to check for updates.
 
 **Installing.** The Windows installer is not signed with a commercial certificate, so SmartScreen may show a warning. Make sure the file came from this page. Models are not included, and are usually several gigabytes each.
 

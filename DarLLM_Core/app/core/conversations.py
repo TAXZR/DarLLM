@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.core.config import get_config
+from app.core.errors import ConversationChanged, TooManyEdits
 from app.core.file_lock import file_lock
 from app.core.store_recovery import read_with_copy, renew_copy, write_with_copy
 
@@ -35,6 +36,8 @@ class ConversationManager:
             "current_id": None,
             "conversations": [],
         }
+        # Where the next message of the user goes, by conversation, while an edited one is answered.
+        self._replacing: dict[str, int] = {}
 
         with self._file_lock():
             self._load_unlocked()
@@ -139,6 +142,7 @@ class ConversationManager:
         files: list[dict[str, str]] | None = None,
         cut: bool = False,
         web: dict[str, Any] | None = None,
+        mode: str | None = None,
     ) -> None:
         with self._update_store(keep_selection=True) as selected:
             wanted = selected if conversation_id is None else conversation_id
@@ -160,7 +164,14 @@ class ConversationManager:
                 message["cut"] = True  # It was stopped or reached its limit, so the question is still open.
             if web:
                 message["web"] = web  # What was searched for, and the pages that the answer comes from.
-            conversation.setdefault("messages", []).append(message)
+            if mode:
+                message["mode"] = mode  # It asked for a picture, which its words alone do not say.
+            messages = conversation.setdefault("messages", [])
+            place = self._replacing.pop(conversation["id"], None) if role == "user" else None
+            if place is not None:
+                others = _set_aside(messages, place)
+                message["versions"] = {"at": len(others), "others": others}
+            messages.append(message)
             conversation["updated_at"] = self._now()
 
             if role == "user" and conversation.get("title") == "New Chat":
@@ -169,6 +180,65 @@ class ConversationManager:
                     clean = clean[:42].rstrip() + "..."
                 if clean:
                     conversation["title"] = clean
+
+    def rename(self, conversation_id: str, title: str) -> None:
+        """Give a conversation another title. It keeps its place in the list."""
+        with self._update_store(keep_selection=True):
+            self._wanted(conversation_id)["title"] = title
+
+    def asked(self, conversation_id: str, number: int, text: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Return a question, counted from zero, and what came after it. ``text`` is what the screen shows there."""
+        with self._lock:
+            conversation = self._wanted(conversation_id)
+            messages = conversation.get("messages", [])
+            place = _place(conversation, number, text)
+            return deepcopy(messages[place]), deepcopy(messages[place + 1]) if place + 1 < len(messages) else None
+
+    @contextmanager
+    def replacing(self, conversation_id: str, number: int, text: str) -> Iterator[None]:
+        """Put the next message of the user in the place of an earlier one.
+
+        Until it is stored, the conversation reads as if it ended before that place, and nothing on the disk
+        changes. Then the earlier message and all that followed it stay as another version.
+        """
+        with self._lock:
+            conversation = self._wanted(conversation_id)
+            place = _place(conversation, number, text)
+            if _depth(conversation["messages"][place:]) >= MAX_DEPTH:
+                raise TooManyEdits("This message has too many versions inside each other.")
+            self._replacing[conversation["id"]] = place
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._replacing.pop(conversation["id"], None)
+
+    def show_version(self, conversation_id: str, number: int, text: str, version: int) -> None:
+        """Bring back another version of a question, with all that followed it."""
+        with self._update_store(keep_selection=True):
+            conversation = self._wanted(conversation_id)
+            messages = conversation["messages"]
+            place = _place(conversation, number, text)
+            others = _set_aside(messages, place)
+            if not 0 <= version < len(others):
+                raise ConversationChanged("This version does not exist.")
+            chosen = others.pop(version)
+            if others:
+                chosen[0]["versions"] = {"at": version, "others": others}
+            # Going back hides what is shown now, with the versions in it, so this gets deeper too.
+            if _depth(chosen) > MAX_DEPTH:
+                raise TooManyEdits("This message has too many versions inside each other.")
+            messages.extend(chosen)
+
+    def _wanted(self, conversation_id: str) -> dict[str, Any]:
+        conversation = self._find_conversation(conversation_id)
+        if conversation is None:
+            raise KeyError(f"Conversation '{conversation_id}' was not found.")
+        return conversation
+
+    def _read(self, conversation: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return the messages that the next answer may know."""
+        return conversation.get("messages", [])[: self._replacing.get(str(conversation.get("id")))]
 
     def history(self, conversation_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
@@ -183,7 +253,7 @@ class ConversationManager:
                     "content": str(message.get("content", "")),
                     **({"cut": True} if message.get("cut") else {}),
                 }
-                for message in conversation.get("messages", [])
+                for message in self._read(conversation)
                 if message.get("role") in {"user", "assistant"}
                 and message.get("content")
             ]
@@ -193,7 +263,7 @@ class ConversationManager:
         with self._lock:
             wanted = str(self._store.get("current_id") or "") if conversation_id is None else conversation_id
             conversation = self._find_conversation(wanted) or {}
-            for message in reversed(conversation.get("messages", [])):
+            for message in reversed(self._read(conversation)):
                 files = message.get("files") or []
                 # A picture has no text to repeat, so it must not hide an earlier document.
                 if any(item.get("text") or item.get("problem") or item.get("unread") for item in files):
@@ -209,7 +279,7 @@ class ConversationManager:
             wanted = str(self._store.get("current_id") or "") if conversation_id is None else conversation_id
             conversation = self._find_conversation(wanted) or {}
             asked = 0
-            for message in reversed(conversation.get("messages", [])):
+            for message in reversed(self._read(conversation)):
                 if message.get("files"):
                     return deepcopy(message["files"])
                 asked += message.get("role") == "user"
@@ -329,4 +399,40 @@ class ConversationManager:
 
 
 def _files_of(conversation: dict[str, Any]) -> list[dict[str, str]]:
-    return [file for message in conversation.get("messages", []) for file in message.get("files") or []]
+    return [file for message in _every(conversation.get("messages", [])) for file in message.get("files") or []]
+
+
+# Versions inside versions. The phone keeps the same layout, and its reader takes 128 levels of JSON.
+MAX_DEPTH = 20
+
+
+def _others(message: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    return (message.get("versions") or {}).get("others") or []
+
+
+def _every(messages: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Give each message, also those of the versions that are not shown."""
+    for message in messages:
+        yield message
+        for other in _others(message):
+            yield from _every(other)
+
+
+def _depth(messages: list[dict[str, Any]]) -> int:
+    return max((1 + _depth(other) for message in messages for other in _others(message)), default=0)
+
+
+def _place(conversation: dict[str, Any], number: int, text: str) -> int:
+    questions = [at for at, message in enumerate(conversation.get("messages", [])) if message.get("role") == "user"]
+    if number < len(questions) and conversation["messages"][questions[number]].get("content") == text:
+        return questions[number]
+    raise ConversationChanged("The conversation is not what the screen shows.")
+
+
+def _set_aside(messages: list[dict[str, Any]], place: int) -> list[list[dict[str, Any]]]:
+    """Take a question and all after it out, and return every version of it in order."""
+    tail = messages[place:]
+    del messages[place:]
+    versions = tail[0].pop("versions", None) or {"at": 0, "others": []}
+    versions["others"].insert(versions["at"], tail)
+    return versions["others"]

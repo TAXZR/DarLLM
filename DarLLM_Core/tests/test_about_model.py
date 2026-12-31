@@ -11,7 +11,7 @@ from app.core_service.server import CoreAPI
 
 CORE = Path(__file__).resolve().parents[1]
 SHIPPED = CORE / "app" / "resources" / "base_prompt.md"
-OLD = CORE / "tests" / "data" / "former_base_prompt.md"
+OLD = CORE / "tests" / "data"
 
 
 def model(name="m • Local", **known):
@@ -43,10 +43,11 @@ def test_both_copies_of_the_prompt_are_the_same_and_new():
 
 
 @pytest.mark.parametrize("ending", ["\n", "\r\n"])
-def test_an_untouched_old_prompt_is_replaced_and_a_changed_one_stays(tmp_path, ending):
+@pytest.mark.parametrize("name", ["former_base_prompt.md", "former_base_prompt_1.0.0.md"])
+def test_an_untouched_old_prompt_is_replaced_and_a_changed_one_stays(tmp_path, ending, name):
     place = tmp_path / "data" / "prompts" / "base_prompt.md"
     place.parent.mkdir(parents=True)
-    old = OLD.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", ending.encode())
+    old = (OLD / name).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", ending.encode())
     place.write_bytes(old)
     CoreAPI(CORE, data_dir=tmp_path).shutdown()
     assert place.read_text(encoding="utf-8") == SHIPPED.read_text(encoding="utf-8")

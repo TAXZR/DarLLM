@@ -11,7 +11,7 @@ from app.core.config import get_config
 from app.core.capabilities.catalog import CapabilityCatalog
 from app.core.delegation import DelegationHub
 from app.core import mind_map, own_name, repeats
-from app.core.errors import NoChatModel
+from app.core.errors import ModelBusy, NoChatModel
 from app.core.model_manager import ModelManager
 from app.core.models import AIRequest, AIResponse
 from app.core.prompt_manager import PromptManager
@@ -20,14 +20,11 @@ from app.core.runtime_policy import ModelPolicy, model_can_fulfill
 from app.core.conversations import ConversationManager
 from app.core.image_manager import ImageManager
 from app.core.file_manager import FileManager
-from app.core.attachment_preview import preview
 from app.core.attachment_text import fit_files, read_files, with_files
 from app.core.file_answers import FileAnswers
 from app.core.file_reader import FileReader
-from app.core.file_types import IMAGE_EXTENSIONS, RECORDINGS
-from app.core.ocr import Ocr
+from app.core.file_types import IMAGE_EXTENSIONS, RECORDINGS, UnreadableFile
 from app.core.passages import is_polite, query
-from app.core.pdf_engine import PDFEngine
 from app.core.file_search import FileSearchEngine
 from app.core.confirmation import ConfirmationBroker, ConfirmationRequired
 from app.core.path_policy import PathPolicy
@@ -54,8 +51,11 @@ from app.media.store import MediaModels
 from app.plugins.github.plugin import GitHubPlugin
 from app.plugins.manager import PluginManager
 from app.providers.llama_cpp import LlamaCppPackages, LlamaCppProvider, built_in_sources
+from app.providers.llama_placement import Placement
 from app.providers.llama_server import LlamaServer
 from app.providers.local_runtime import LocalRuntimeProvider
+from app.reader.client import ask
+from app.reader.pdf_files import PdfFiles
 from app.services.resource_monitor import ResourceMonitor
 from app.services.service_manager import ServiceManager
 from app.skills.registry import SkillRegistry
@@ -94,12 +94,12 @@ class Orchestrator:
         self.image_manager = ImageManager(self.data_dir)
         self.file_manager = FileManager(self.data_dir)
         self.path_policy = PathPolicy(self.data_dir)
-        self.pdf_engine = PDFEngine(self.data_dir)
+        self.pdf_engine = PdfFiles(self.data_dir)
         self.media = MediaModels(
             config.media_dir(self.base_dir), config.downloaded_engines(self.base_dir), self.data_dir
         )
         self.file_reader = FileReader(
-            self.data_dir, self.pdf_engine, Ocr(config.tesseract(self.base_dir)), Listener(self.media)
+            self.data_dir, config.tesseract(self.base_dir), Listener(self.media)
         )
         self.file_tools = FileTools(
             self.path_policy.workspace / "attachments", Tool(self.media.engines_dir, self.media.engines["editing"])
@@ -459,6 +459,45 @@ class Orchestrator:
             return {"state": "no_model", "model": None}
         return {"state": "ready" if health.get(model.provider) else "no_engine", "model": model.name}
 
+    def engine_placement(self) -> Placement | None:
+        """Say where the chat model is now: on the graphics card, in the RAM, or both.
+
+        None while it is not loaded, and for a model that another program runs.
+        """
+        loaded = self.llama_server.loaded()
+        try:
+            model = self.model_manager.available_twin(self.main_model())
+        except (NoChatModel, KeyError):
+            return None
+        # Another model may be loaded, such as one that looked at a picture.
+        if loaded is None or model.location != str(loaded.model):
+            return None
+        # The card's name and its memory are specs of this device, which the user may keep to themselves.
+        return self.llama_server.placement(look=bool(self.model_offers.allowed()))
+
+    def model_weight(self) -> dict | None:
+        """Say whether the chat model is too heavy for this device. None when its files are not here to look at."""
+        try:
+            model = self.main_model()
+        except (NoChatModel, KeyError):
+            return None
+        # Ollama's models are weighed by the same files that the built-in engine reads.
+        same = [model, *(other for other in self.models() if other.metadata.get("same_as") == model.id)]
+        for engine in (self.built_in_engine, self.package_local_runtime):
+            found = next((item for item in same if engine.can_handle(item)), None)
+            if found and isinstance(engine, LlamaCppProvider):
+                return self.model_offers.weigh(engine.local_model(found.id))
+        return None
+
+    def retry_card(self) -> None:
+        """Let go of the chat model, so that the next question tries the graphics card again."""
+        loaded = self.llama_server.loaded()
+        if loaded is None:
+            return
+        self.llama_server.unload(loaded.model)
+        if self.llama_server.loaded() == loaded:
+            raise ModelBusy("This model is answering now. Try again when it is done.")
+
     def model_list(self) -> dict:
         return self.model_offers.listing({model.id for model in self.models()})
 
@@ -540,7 +579,12 @@ class Orchestrator:
             text = self.file_reader.kept(managed)
             if text:
                 return {"kind": "text", "text": text}
-        return preview(managed, self.pdf_engine, page)
+        if not managed.is_file():
+            raise FileNotFoundError(managed.name)
+        try:
+            return ask("preview", [managed], page=page)
+        except UnreadableFile as exc:
+            return {"kind": "none", "problem": exc.code}
 
     def media_list(self) -> dict:
         return self.media.listing(self.model_offers.device())
@@ -792,6 +836,13 @@ class Orchestrator:
                 self.conversations.add_message(
                     "assistant", answer, conversation_id, cut=turn.cut or turn.stopped or not finished, web=request.metadata.get("web")
                 )
+
+    def keep_question(
+        self, message: str, attachments: list[str] | None, mode: str, conversation_id: str | None, resume_pending: bool, **_: object
+    ) -> None:
+        """Store a message that was stopped before its turn came. The screen shows it already."""
+        if not (resume_pending and self.conversations.is_pending(message, conversation_id)):
+            self.file_answers.store_unanswered(message, attachments, conversation_id, mode)
 
     def delete_chat(self, conversation_id: str) -> None:
         """Delete a conversation with the files that came with it."""

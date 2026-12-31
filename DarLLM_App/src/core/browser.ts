@@ -29,11 +29,11 @@ export const browserClient: CoreClient = {
   async call(method, params = {}) {
     return (await post(method, params)).json()
   },
-  async stream({ conversationId, message, attachments, confirmed, mode, steps }, onEvent, signal) {
+  async stream({ conversationId, message, attachments, confirmed, mode, steps, edit }, onEvent, signal) {
     try {
       const reply = await post(
         'chat_stream',
-        { conversation_id: conversationId, message, attachments, confirmation_ids: confirmed, mode, steps },
+        { conversation_id: conversationId, message, attachments, confirmation_ids: confirmed, mode, steps, edit },
         signal,
       )
       const reader = reply.body!.pipeThrough(new TextDecoderStream()).getReader()

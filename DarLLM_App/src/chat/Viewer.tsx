@@ -14,6 +14,10 @@ const problems: Record<string, string> = {
   too_large: 'الملف أكبر من إني أعرضه هنا.',
 }
 
+/** When the closed-off reader itself was ended, the words are those of the chat. */
+const why = (problem: string) =>
+  problem.startsWith('reader_') ? explain({ code: problem, message: '' }) : problems[problem] ?? problems.damaged
+
 const load = (path: string, page: number) => core.call<Preview>('attachment_preview', { path, page })
 
 /** Later PDF pages are drawn only when they are about to be seen. */
@@ -95,7 +99,7 @@ export function Viewer({ file, onClose }: { file: Attachment; onClose: () => voi
               أفتح الملف…
             </p>
           )}
-          {preview?.kind === 'none' && <p>{problems[preview.problem ?? ''] ?? problems.damaged}</p>}
+          {preview?.kind === 'none' && <p>{why(preview.problem ?? '')}</p>}
           {preview?.kind === 'image' && <img src={preview.image} alt={file.name} />}
           {preview?.kind === 'text' && <pre dir={textDirection(preview.text ?? '')}>{preview.text}</pre>}
           {preview?.kind === 'pages' && (

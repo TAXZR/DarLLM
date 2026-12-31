@@ -11,28 +11,27 @@ import gzip
 import logging
 import lzma
 import re
+import secrets
+import shutil
 import tarfile
 import tempfile
 import zipfile
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import IO, NamedTuple
 
 from app.core import libarchive
-from app.core.file_types import UnreadableFile
+from app.core.file_types import NOT_READ, UnreadableFile
 from app.core.turn import Turn
 
 logger = logging.getLogger(__name__)
 
 _COMPRESSED = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}
 _MARKS = {b"\x1f\x8b": ".gz", b"BZh": ".bz2", b"\xfd7zXZ": ".xz", b"\x5d\x00\x00": ".xz"}
-_TAR = {".tar", ".tgz", ".tbz2", ".txz", *_COMPRESSED}
 _FOREIGN = {".7z", ".rar"}
-ARCHIVES = frozenset({".zip", *_TAR, *_FOREIGN})
 
-NOT_READ = "not read:"
 MAX_FILES = 5_000
 MAX_FILE_BYTES = 100_000_000
 MAX_TOTAL_BYTES = 500_000_000
@@ -63,7 +62,7 @@ def archive_text(
     used = unpacked = skipped = 0
     cut = False
     broken = ""
-    with tempfile.TemporaryDirectory(prefix="darllm-archive-") as folder, closing(members(path, turn)) as found:
+    with _scratch() as folder, closing(members(path, turn)) as found:
         while True:
             try:
                 member = next(found, None)
@@ -82,7 +81,7 @@ def archive_text(
                 cut = True
                 break
             turn.report("archive", len(names) + 1)
-            target = Path(folder) / f"file{_suffix(member.name)}"
+            target = folder / f"file{_suffix(member.name)}"
             try:
                 _unpack(member, target, min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - unpacked), turn)
                 text = read(target, limit - used)
@@ -110,6 +109,17 @@ def archive_text(
     if skipped:
         head += f"\n({skipped} files of programs and the system, such as node_modules, were left out)"
     return "\n\n".join([head, *parts]), cut
+
+
+@contextmanager
+def _scratch() -> Iterator[Path]:
+    """Python's own temporary folder names its user only, so a program in a box could not use it."""
+    folder = Path(tempfile.gettempdir()) / f"darllm-archive-{secrets.token_hex(8)}"
+    folder.mkdir()
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def listing(path: Path) -> str:

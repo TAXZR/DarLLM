@@ -18,9 +18,10 @@ from typing import Any
 
 from PIL import Image
 
+from app.core.languages import LANGUAGES, languages_ready
+
 logger = logging.getLogger(__name__)
 
-LANGUAGES = ("ara", "eng")
 PAGE_WIDTH = 1240  # An A4 page at 150 dots an inch. Larger pictures read worse, and slower.
 UNCLEAR = 55  # Below this confidence (of 100) the words are mostly invented.
 _ARABIC = re.compile("[\u0620-\u06ff]")
@@ -36,13 +37,7 @@ class Ocr:
 
     @property
     def installed(self) -> bool:
-        if not all((self.folder / f"{name}.traineddata").is_file() for name in LANGUAGES):
-            return False
-        try:
-            _library()
-        except ImportError:
-            return False
-        return True
+        return languages_ready(self.folder)
 
     def read_all(self, pictures: Iterable[Image.Image]) -> Iterator[str]:
         """Yield the text of each picture in order, reading several at once.

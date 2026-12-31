@@ -1,6 +1,12 @@
-<!-- The cloud of the side panel. Android colours it. -->
+<!-- Made by scripts/icons.py. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M6.5,19a4.5,4.5 0 0,1 -0.6,-8.96A6.5,6.5 0 0,1 18.4,9.6A4.75,4.75 0 0,1 18.25,19z" />
+    android:width="24dp" android:height="24dp" android:viewportWidth="256" android:viewportHeight="256">
+    <group android:scaleX="0.92" android:scaleY="0.92" android:translateX="10.24" android:translateY="10.24">
+        <path android:fillColor="#ffffff" android:strokeColor="#ffffff" android:strokeWidth="7" android:strokeLineJoin="round"
+            android:pathData="M176 58C222 84 246 126 236 168C230 186 214 190 196 188L146 182L160 156C176 160 194 162 204 156C200 130 184 108 156 92Z" />
+        <path android:fillColor="#ffffff" android:strokeColor="#ffffff" android:strokeWidth="7" android:strokeLineJoin="round"
+            android:pathData="M104 52L144 28C138 84 136 136 142 182L112 194C117 144 118 96 104 52Z" />
+        <path android:fillColor="#ffffff" android:strokeColor="#ffffff" android:strokeWidth="7" android:strokeLineJoin="round"
+            android:pathData="M62 118L100 96C112 150 92 206 14 222C48 200 74 170 62 118Z" />
+    </group>
 </vector>

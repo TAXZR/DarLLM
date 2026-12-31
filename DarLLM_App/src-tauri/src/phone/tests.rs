@@ -64,7 +64,7 @@ fn names() -> Names {
 
 fn phone(data: &Path) -> Phone {
     let engine = std::env::var("DARLLM_TEST_ENGINE").unwrap_or_default();
-    Phone::new(data.into(), engine.into(), Arc::new(|_, _| {}), Arc::new(names)).unwrap()
+    Phone::new(data.into(), engine.into(), Arc::new(|_, _| {}), Arc::new(names), Arc::new(|| true)).unwrap()
 }
 
 /// Tauri runs these on any thread. Only the build for Android would notice otherwise.
@@ -72,7 +72,7 @@ fn phone(data: &Path) -> Phone {
 fn work_can_move_between_threads(phone: &'static Phone, stopped: oneshot::Receiver<()>) {
     fn check(_: impl Send) {}
     check(phone.call("", json!({})));
-    check(phone.answer("", "", "", |_| {}, stopped));
+    check(phone.answer("", "", "", None, |_| {}, stopped));
 }
 
 async fn finished(phone: &Phone) -> Value {
@@ -181,7 +181,7 @@ async fn the_speed_of_real_answers_is_kept_when_that_is_allowed() {
             phone.call("allow_device_specs", json!({ "allowed": true })).await.unwrap();
         }
         let (_stop, stopped) = oneshot::channel();
-        phone.answer(&id, &format!("سؤال {turn}"), "", |_| {}, stopped).await.unwrap();
+        phone.answer(&id, &format!("سؤال {turn}"), "", None, |_| {}, stopped).await.unwrap();
         kept.push(phone.settings.get().answer_rate);
     }
     assert_eq!(kept, [None, None, Some(20_000_000_000), Some(20_000_000_000)]);
@@ -203,8 +203,39 @@ async fn the_measurement_is_near_a_real_answer() {
     let guess = phone.power().unwrap().rate as f64 / 1e9;
     let id = phone.call("new_chat", json!({})).await.unwrap()["conversation_id"].as_str().unwrap().to_owned();
     let (_stop, stopped) = oneshot::channel();
-    phone.answer(&id, "اكتب لي ست جمل عن البحر", "", |_| {}, stopped).await.unwrap();
+    phone.answer(&id, "اكتب لي ست جمل عن البحر", "", None, |_| {}, stopped).await.unwrap();
     println!("== measured {guess:.1} GB/s, answered {:?}", phone.settings.get().answer_rate.map(|rate| rate as f64 / 1e9));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_edited_question_is_answered_without_what_came_after_it() {
+    let end = |text: &str| {
+        let last = json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] });
+        Reply::whole(format!("{}data: {last}\n\ndata: [DONE]\n\n", chunk(text)))
+    };
+    let data = tempfile::tempdir().unwrap();
+    let (server, asked) = recorded(vec![end("جواب1"), end("جواب2"), end("جواب3"), end("جواب4")]);
+    let phone = phone_with_engine(data.path(), &server);
+    phone.shelf.begin(&model("https://x".into(), b"x")).unwrap();
+    let id = phone.call("new_chat", json!({})).await.unwrap()["conversation_id"].as_str().unwrap().to_owned();
+    let edit = |question: usize, text: &str| Some(serde_json::from_value(json!({ "question": question, "text": text })).unwrap());
+    for (message, replaces) in [("سؤال1", None), ("سؤال2", None), ("سؤال3", None), ("معدل", edit(1, "سؤال2"))] {
+        let (_stop, stopped) = oneshot::channel();
+        phone.answer(&id, message, "", replaces, |_| {}, stopped).await.unwrap();
+    }
+    let last = asked.lock().unwrap().last().unwrap().clone();
+    assert!(last.contains("جواب1") && last.contains("معدل") && !last.contains("سؤال2") && !last.contains("سؤال3"), "{last}");
+    let said = |chat: Value| chat["conversation"]["messages"].as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let chat = || phone.call("current_chat", json!({ "conversation_id": id }));
+    assert_eq!(said(chat().await.unwrap()), ["سؤال1", "جواب1", "معدل", "جواب4"]);
+    let (_stop, stopped) = oneshot::channel();
+    let wrong = phone.answer(&id, "س", "", edit(1, "سؤال2"), |_| {}, stopped).await.unwrap_err();
+    assert_eq!(wrong.code, "chat_changed");
+    phone.call("show_version", json!({ "conversation_id": id, "question": 1, "text": "معدل", "version": 0 })).await.unwrap();
+    assert_eq!(said(chat().await.unwrap())[2..], ["سؤال2", "جواب2", "سؤال3", "جواب3"]);
+    phone.call("rename_chat", json!({ "conversation_id": id, "title": "اسم" })).await.unwrap();
+    assert_eq!(phone.call("conversations", json!({})).await.unwrap()["conversations"][0]["title"], "اسم");
 }
 
 #[tokio::test]
@@ -213,7 +244,7 @@ async fn without_a_model_nothing_is_stored() {
     let phone = phone(data.path());
     let id = phone.call("new_chat", json!({})).await.unwrap()["conversation_id"].as_str().unwrap().to_owned();
     let (_stop, stopped) = oneshot::channel();
-    assert_eq!(phone.answer(&id, "هلا", "", |_| {}, stopped).await.unwrap_err().code, "no_model");
+    assert_eq!(phone.answer(&id, "هلا", "", None, |_| {}, stopped).await.unwrap_err().code, "no_model");
     assert_eq!(phone.call("conversations", json!({})).await.unwrap()["conversations"][0]["message_count"], 0);
     assert_eq!(phone.call("run_skill", json!({})).await.unwrap_err().code, "forbidden");
 }
@@ -330,7 +361,7 @@ fn phone_with_engine(data: &Path, server: &str) -> Phone {
     let program = data.join("libllama-server.so");
     std::fs::write(&program, format!("#!/bin/sh\necho 'main: server is listening on {server}' >&2\nexec sleep 30\n")).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let phone = Phone::new(data.into(), data.into(), Arc::new(|_, _| {}), Arc::new(names)).unwrap();
+    let phone = Phone::new(data.into(), data.into(), Arc::new(|_, _| {}), Arc::new(names), Arc::new(|| true)).unwrap();
     let small = model("https://x".into(), b"x");
     phone.shelf.begin(&small).unwrap();
     std::fs::write(phone.shelf.path(&small), b"x").unwrap();
@@ -350,7 +381,7 @@ async fn a_conversation_is_answered_stopped_and_deleted() {
 
     let lines = Mutex::new(Vec::new());
     let (_stop, stopped) = oneshot::channel();
-    phone.answer(&id, "أهلين", "", |line| lines.lock().unwrap().push(line), stopped).await.unwrap();
+    phone.answer(&id, "أهلين", "", None, |line| lines.lock().unwrap().push(line), stopped).await.unwrap();
     assert_eq!(
         lines.into_inner().unwrap(),
         [json!({ "progress": { "stage": "load", "done": 0, "total": 0 } }), json!({ "chunk": "هلا" }), json!({ "done": true, "cut": false })]
@@ -360,7 +391,7 @@ async fn a_conversation_is_answered_stopped_and_deleted() {
     // Stopped in the middle: what was said stays, there is no last line, and it is busy until then.
     let (stop, stopped) = oneshot::channel();
     let lines = Mutex::new(Vec::new());
-    let answer = phone.answer(&id, "كمل", "", |line| lines.lock().unwrap().push(line), stopped);
+    let answer = phone.answer(&id, "كمل", "", None, |line| lines.lock().unwrap().push(line), stopped);
     let other = async {
         while lines.lock().unwrap().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -412,7 +443,7 @@ impl Searching {
 
     async fn say(&self, id: &str, message: &str, today: &str) {
         let (_stop, stopped) = oneshot::channel();
-        self.phone.answer(id, message, today, |_| {}, stopped).await.unwrap();
+        self.phone.answer(id, message, today, None, |_| {}, stopped).await.unwrap();
     }
 
     fn searches(&self) -> usize {
@@ -498,7 +529,7 @@ async fn a_real_engine_answers_remembers_and_stops() {
     for question in ["اسمي فهد. قل هلا.", "وش اسمي؟"] {
         let lines = Mutex::new(Vec::new());
         let (_stop, stopped) = oneshot::channel();
-        phone.answer(&id, question, "", |line| lines.lock().unwrap().push(line), stopped).await.unwrap();
+        phone.answer(&id, question, "", None, |line| lines.lock().unwrap().push(line), stopped).await.unwrap();
         let lines = lines.into_inner().unwrap();
         assert_eq!(lines.last().unwrap(), &json!({ "done": true, "cut": false }));
         println!("{question} -> {}", lines.iter().filter_map(|l| l["chunk"].as_str()).collect::<String>());
@@ -517,7 +548,7 @@ async fn a_real_engine_answers_remembers_and_stops() {
             let _ = stop.lock().unwrap().take().map(|s| s.send(()));
         }
     };
-    phone.answer(&id, "عد من واحد إلى مئة", "", on_line, stopped).await.unwrap();
+    phone.answer(&id, "عد من واحد إلى مئة", "", None, on_line, stopped).await.unwrap();
     let chat = phone.call("current_chat", json!({ "conversation_id": id })).await.unwrap();
     assert_eq!(chat["conversation"]["messages"].as_array().unwrap().len(), 6);
     phone.call("remove_model_file", json!({ "model_id": "gguf:small/Small" })).await.unwrap();
@@ -536,7 +567,7 @@ async fn the_real_web_is_read_before_the_answer() {
     for question in ["متى تأسست جامعة الملك سعود", "انا طفشان"] {
         let id = phone.call("new_chat", json!({})).await.unwrap()["conversation_id"].as_str().unwrap().to_owned();
         let (_stop, stopped) = oneshot::channel();
-        phone.answer(&id, question, "", |_| {}, stopped).await.unwrap();
+        phone.answer(&id, question, "", None, |_| {}, stopped).await.unwrap();
         let chat = phone.call("current_chat", json!({ "conversation_id": id })).await.unwrap();
         let answer = &chat["conversation"]["messages"][1];
         println!("{question} -> {}\n{:#}", answer["content"], answer["web"]);
@@ -554,7 +585,7 @@ async fn a_broken_model_says_so() {
     std::fs::write(phone.shelf.path(&small), b"GGUF but not really").unwrap();
     let id = phone.call("new_chat", json!({})).await.unwrap()["conversation_id"].as_str().unwrap().to_owned();
     let (_stop, stopped) = oneshot::channel();
-    let error = phone.answer(&id, "هلا", "", |_| {}, stopped).await.unwrap_err();
+    let error = phone.answer(&id, "هلا", "", None, |_| {}, stopped).await.unwrap_err();
     assert_eq!(error.code, "model_failed", "{error:?}");
     println!("{}", error.message);
 }

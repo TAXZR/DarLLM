@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Since Android 17, to use the model of the user's own computer. Asked for only when they pair it. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Downloads and answers go on while another app is on the screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -9,6 +11,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Updates of DarLLM itself. Android asks the user each time. A store does not allow this one. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- The camera app takes the picture of the computer's code, so DarLLM needs no camera permission.
+         Without this Android says that there is no such app. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
 
     <!-- No backup, and no copy to a new phone: conversations stay on this one. Since Android 12
          allowBackup alone does not stop the copy. -->

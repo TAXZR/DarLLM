@@ -16,15 +16,19 @@ interface Props {
   currentId: string | null
   onOpen: (id: string) => void
   onDelete: (id: string) => void
+  onRename: (id: string, title: string) => void
   onNew: () => void
   screen: Screen
   onScreen: (screen: Screen) => void
+  /** Not in a build that has nowhere to send reports. */
+  onReport?: () => void
 }
 
-export function Sidebar({ open, busy, conversations, failed, currentId, onOpen, onDelete, onNew, screen, onScreen }: Props) {
+export function Sidebar({ open, busy, conversations, failed, currentId, onOpen, onDelete, onRename, onNew, screen, onScreen, onReport }: Props) {
   const [query, setQuery] = useState('')
   /** The conversation that the user is asked about. */
   const [removing, setRemoving] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null)
   const groups = useMemo(() => {
     const wanted = query.trim().toLowerCase()
     return groupByDay(
@@ -79,6 +83,36 @@ export function Sidebar({ open, busy, conversations, failed, currentId, onOpen, 
                     لا
                   </button>
                 </div>
+              ) : renaming?.id === c.id ? (
+                <form
+                  key={c.id}
+                  className="sure"
+                  aria-label={`تغيير اسم ${c.title}`}
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    if (busy || !renaming.title.trim()) return
+                    setRenaming(null)
+                    if (renaming.title.trim() !== c.title) onRename(c.id, renaming.title)
+                  }}
+                >
+                  <input
+                    className="line"
+                    dir="auto"
+                    maxLength={100}
+                    aria-label="اسم المحادثة"
+                    autoFocus
+                    onFocus={(event) => event.target.select()}
+                    value={renaming.title}
+                    onChange={(event) => setRenaming({ id: c.id, title: event.target.value })}
+                    onKeyDown={(event) => event.key === 'Escape' && setRenaming(null)}
+                  />
+                  <button type="submit" className="sec" disabled={busy || !renaming.title.trim()}>
+                    احفظ
+                  </button>
+                  <button type="button" className="sec" onClick={() => setRenaming(null)}>
+                    الغ
+                  </button>
+                </form>
               ) : (
                 <div key={c.id} className={c.id === currentId && screen === 'chat' ? 'hs on' : 'hs'}>
                   <button
@@ -94,9 +128,25 @@ export function Sidebar({ open, busy, conversations, failed, currentId, onOpen, 
                     type="button"
                     className="bin"
                     disabled={busy}
+                    aria-label={`غير اسم محادثة ${c.title}`}
+                    title="غير الاسم"
+                    onClick={() => {
+                      setRemoving(null)
+                      setRenaming({ id: c.id, title: c.title })
+                    }}
+                  >
+                    <Icon name="pen" />
+                  </button>
+                  <button
+                    type="button"
+                    className="bin"
+                    disabled={busy}
                     aria-label={`احذف محادثة ${c.title}`}
                     title="احذف المحادثة"
-                    onClick={() => setRemoving(c.id)}
+                    onClick={() => {
+                      setRenaming(null)
+                      setRemoving(c.id)
+                    }}
                   >
                     <Icon name="bin" />
                   </button>
@@ -129,6 +179,12 @@ export function Sidebar({ open, busy, conversations, failed, currentId, onOpen, 
           {label}
         </button>
       ))}
+      {onReport && (
+        <button type="button" className="new" onClick={onReport}>
+          <Icon name="flag" />
+          بلغ عن مشكلة
+        </button>
+      )}
     </aside>
   )
 }

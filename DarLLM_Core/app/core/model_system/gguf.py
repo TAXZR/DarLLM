@@ -82,6 +82,8 @@ def read_values(stream: BinaryIO, end: int) -> Iterator[tuple[str, Any]]:
     for _ in range(_length(stream, _MAX_ENTRIES)):
         key = _string(stream)
         kind = _number(stream, "<I")
+        if key == "parameters":  # Ours. A file that has it too must not pass for the count.
+            key = "parameters of the file"
         if kind == _STRING:
             yield key, _string(stream)
         elif kind == _ARRAY:
@@ -120,15 +122,16 @@ def _length_of_shape(stream: BinaryIO) -> int:
     return count
 
 
-def read_metadata(path: str | Path) -> dict[str, Any]:
-    """Return the single values of the header. Lists, such as the vocabulary, are left out."""
+def read_metadata(path: str | Path, *, lists: bool = False) -> dict[str, Any]:
+    """Return the single values of the header, and with ``lists`` the short lists too. The vocabulary is left out."""
     path = Path(path)
     info = path.stat()
     version = (info.st_size, info.st_mtime_ns)
     known = _cache.get(str(path))
     if known and known[0] == version:
-        return dict(known[1])
-    with path.open("rb") as stream:
-        values = {key: value for key, value in read_values(stream, info.st_size) if not isinstance(value, list)}
-    _cache[str(path)] = (version, values)
-    return dict(values)
+        values = known[1]
+    else:
+        with path.open("rb") as stream:
+            values = dict(read_values(stream, info.st_size))
+        _cache[str(path)] = (version, values)
+    return {key: value for key, value in values.items() if lists or not isinstance(value, list)}

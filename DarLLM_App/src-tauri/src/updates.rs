@@ -136,13 +136,13 @@ pub struct Updates {
 }
 
 #[cfg(target_os = "android")]
-fn system() -> Option<u32> {
+pub(crate) fn system() -> Option<u32> {
     let said = std::process::Command::new("/system/bin/getprop").arg("ro.build.version.sdk").output().ok()?;
     String::from_utf8(said.stdout).ok()?.trim().parse().ok()
 }
 
 #[cfg(windows)]
-fn system() -> Option<u32> {
+pub(crate) fn system() -> Option<u32> {
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
     let mut about = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
     // SAFETY: it only writes into `about`, whose size it was given.
@@ -151,7 +151,7 @@ fn system() -> Option<u32> {
 }
 
 #[cfg(not(any(target_os = "android", windows)))]
-fn system() -> Option<u32> {
+pub(crate) fn system() -> Option<u32> {
     None
 }
 

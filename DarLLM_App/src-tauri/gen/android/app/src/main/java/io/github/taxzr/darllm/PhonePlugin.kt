@@ -3,14 +3,19 @@ package io.github.taxzr.darllm
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
+import android.provider.Settings
 import android.view.View
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
@@ -39,8 +44,11 @@ class WorkArgs {
   var on: Boolean = false
 }
 
+/** Android has it since version 17. Before that every app may reach the home network. */
+private const val HOME_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
 /** What only Android can do for src-tauri/src/mobile.rs. The page cannot reach it. */
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [HOME_NETWORK], alias = "homeNetwork")])
 class PhonePlugin(private val activity: Activity) : Plugin(activity) {
   /** Android runs programs of an app only from this folder. */
   @Command
@@ -55,6 +63,26 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
     if (Build.VERSION.SDK_INT >= 31) names.put("maker", Build.SOC_MANUFACTURER).put("model", Build.SOC_MODEL)
     invoke.resolve(names)
   }
+
+  /** What the user calls this phone, for the list on their computer. */
+  @Command
+  fun deviceName(invoke: Invoke) {
+    val given = Settings.Global.getString(activity.contentResolver, Settings.Global.DEVICE_NAME)
+    invoke.resolve(JSObject().put("name", given?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}"))
+  }
+
+  /** Whether the user's computer can be reached. Asks the user when Android wants that. */
+  @Command
+  fun homeNetwork(invoke: Invoke) {
+    if (mayReachHome()) return invoke.resolve(JSObject().put("allowed", true))
+    requestPermissionForAlias("homeNetwork", invoke, "homeNetworkAnswered")
+  }
+
+  @PermissionCallback
+  fun homeNetworkAnswered(invoke: Invoke) = invoke.resolve(JSObject().put("allowed", mayReachHome()))
+
+  private fun mayReachHome() = Build.VERSION.SDK_INT < 37 ||
+    ContextCompat.checkSelfPermission(activity, HOME_NETWORK) == PackageManager.PERMISSION_GRANTED
 
   /** Colours what is around the page like --sheet in styles.css. */
   @Command

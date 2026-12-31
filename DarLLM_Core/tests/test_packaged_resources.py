@@ -25,3 +25,10 @@ def test_default_profile_constructor_initializes_packaged_prompt(tmp_path,monkey
     root.mkdir()
     api=CoreAPI(root)
     assert (api.data_dir/'data/prompts/base_prompt.md').read_text(encoding='utf-8')==files('app.resources').joinpath('base_prompt.md').read_text(encoding='utf-8')
+
+
+def test_both_copies_of_the_base_prompt_are_the_same():
+    """The one in data/ wins when it is there, so a change to the other alone would do nothing."""
+    core = Path(__file__).resolve().parents[1]
+    first, second = (core / place / "base_prompt.md" for place in ("app/resources", "data/prompts"))
+    assert first.read_text(encoding="utf-8") == second.read_text(encoding="utf-8")

@@ -1,4 +1,5 @@
 import source from '../src-tauri/src/update_source.json'
+import { relay } from '../src-tauri/src/report_source.json'
 import { points, summary } from '../src/terms'
 import { readdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
@@ -95,7 +96,7 @@ test('every error Core and the window can send has an Arabic text', () => {
   expect(codes).toContain('identity_damaged')
   for (const code of ['engine_stopped', 'window_failed', 'update_too_new', 'file_too_large']) expect(codes).toContain(code)
   // Faults of the program itself, and one this screen can never cause.
-  const internal = ['confirmation_required', 'invalid_request', 'automation_busy']
+  const internal = ['cloud_model', 'confirmation_required', 'invalid_request', 'automation_busy']
   const missing = codes.filter((code) => !internal.includes(code) && explain({ code, message: '?' }).includes(code))
   expect([...new Set(missing)]).toEqual([])
 })
@@ -149,4 +150,13 @@ test('the first screen and the privacy text name every place that something goes
   for (const name of ['Tavily', 'Hugging Face', 'GitHub', 'Google']) expect(all(points('privacy', true))).toContain(name)
   expect(all(points('terms', true))).toContain(source.page.replace('https://', ''))
   expect(new Set(points('privacy', false).map((point) => point.title)).size).toBe(points('privacy', false).length)
+})
+
+test('the texts speak of our own service exactly when this build has one', () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
+  expect(relay === '' || /^https:\/\/.+\/$/.test(relay)).toBe(true)
+  for (const phone of [false, true]) {
+    expect(points('privacy', phone).some((point) => point.text.includes('Cloudflare'))).toBe(relay !== '')
+  }
+  expect(readme.includes('Cloudflare')).toBe(relay !== '')
 })

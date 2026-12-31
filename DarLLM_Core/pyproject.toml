@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "darllm-core"
-version = "1.0.0"
+version = "1.0.1"
 description = "DarLLM Core service"
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -15,7 +15,7 @@ dependencies = {file = ["requirements-core.txt"]}
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["app", "app.core*", "app.core_service*", "app.edit*", "app.media*", "app.plugins*", "app.providers*", "app.services*", "app.skills*", "app.resources*", "app.web*"]
+include = ["app", "app.core*", "app.core_service*", "app.edit*", "app.media*", "app.plugins*", "app.providers*", "app.reader*", "app.services*", "app.skills*", "app.resources*", "app.web*"]
 
 [tool.setuptools.package-data]
 "app.skills" = ["manifests/*.json"]

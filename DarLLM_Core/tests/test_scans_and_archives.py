@@ -13,7 +13,8 @@ from PIL import Image
 
 from app.core import archive_text, libarchive
 from app.core.attachment_preview import preview
-from app.core.attachment_text import read_files, read_text, with_files
+from app.core.attachment_text import read_files, with_files
+from app.core.file_text import read_text
 from app.core.ocr import Ocr
 from app.core.pdf_engine import PDFEngine
 from app.core.file_types import UnreadableFile

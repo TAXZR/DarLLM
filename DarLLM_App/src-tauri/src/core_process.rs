@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex as Lock;
 use std::time::{Duration, Instant};
 
@@ -33,8 +34,10 @@ impl Running {
 /// PDF can honestly be slow, and a plugin waits for its service, so only quick requests get a short limit.
 fn time_limit(method: &str) -> Option<Duration> {
     match method {
-        "chat_stream" => None,
-        "refresh_models" | "search_models" | "engine_status" | "attachment_preview" | "plugin_action" | "speak" => Some(Duration::from_secs(120)),
+        "chat_stream" | "lend_stream" => None,
+        "lend_status" | "refresh_models" | "search_models" | "engine_status" | "model_weight" | "attachment_preview" | "plugin_action" | "speak" => {
+            Some(Duration::from_secs(120))
+        }
         _ => Some(Duration::from_secs(20)),
     }
 }
@@ -44,6 +47,8 @@ pub struct CoreProcess {
     profile: Lock<ApiResult<Profile>>,
     running: Mutex<Option<Running>>,
     http: reqwest::Client,
+    /// The app is closing, so Core does not start any more.
+    over: AtomicBool,
 }
 
 impl CoreProcess {
@@ -54,7 +59,7 @@ impl CoreProcess {
             .connect_timeout(Duration::from_secs(3))
             .build()
             .expect("the HTTP client has no optional parts that can fail");
-        Self { profile: Lock::new(profile), running: Mutex::default(), http }
+        Self { profile: Lock::new(profile), running: Mutex::default(), http, over: AtomicBool::new(false) }
     }
 
     pub fn data_dir(&self) -> ApiResult<PathBuf> {
@@ -77,6 +82,9 @@ impl CoreProcess {
 
     pub async fn ensure_running(&self) -> ApiResult<()> {
         let mut slot = self.running.lock().await;
+        if self.over.load(Ordering::SeqCst) {
+            return Err(ApiError::down("DarLLM is closing."));
+        }
         if slot.as_mut().is_some_and(Running::alive) {
             return Ok(());
         }
@@ -176,6 +184,8 @@ impl CoreProcess {
 
     /// Asks Core to finish. Work still saving after the wait is left to complete.
     pub fn shutdown(&self) {
+        // A question of the phone must not start it again.
+        self.over.store(true, Ordering::SeqCst);
         let Some(mut core) = tauri::async_runtime::block_on(self.running.lock()).take() else {
             return;
         };
@@ -194,6 +204,16 @@ mod tests {
     use std::thread::{self, JoinHandle};
 
     use super::*;
+
+    #[test]
+    fn an_answer_may_take_as_long_as_it_needs() {
+        for method in ["chat_stream", "lend_stream"] {
+            assert_eq!(time_limit(method), None);
+        }
+        for method in ["lend_status", "health"] {
+            assert!(time_limit(method).is_some());
+        }
+    }
 
     #[test]
     fn what_was_missing_is_looked_for_again() {

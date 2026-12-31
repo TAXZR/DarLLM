@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "darllm-reports",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-17",
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  // Nothing about who asks is kept in logs.
+  "observability": { "enabled": false },
+  // What was changed in the dashboard, such as the off switch, stays as it is after a deploy.
+  "keep_vars": true,
+  "vars": {
+    "REPOSITORY": "TAXZR/DarLLM",
+    // The most reports from one connection, in an hour and in a day. A phone company or a university
+    // can have one address for very many people, so it is not small.
+    "HOURLY_EACH": "5",
+    "DAILY_EACH": "20",
+    // From one /48 of IPv6, which one person can have, in a day.
+    "DAILY_WIDE": "40",
+    // From everybody, so that nobody uses up the day in a minute.
+    "HOURLY_ALL": "30",
+    "DAILY_ALL": "100"
+  },
+  // Three are not here: REPORTS, which is "off" when nothing may come in, and the secrets
+  // GITHUB_APP_ID and GITHUB_APP_KEY. See README.md.
+  "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]
+}

@@ -9,11 +9,13 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from app.core.archive_text import ARCHIVES, listing
-from app.core.attachment_text import read_text
-from app.core.file_types import IMAGE_EXTENSIONS, IMAGE_FORMATS, MAX_PIXELS, RECORDINGS, UnreadableFile
+from app.core.archive_text import listing
+from app.core.file_text import read_text
+from app.core.file_types import ARCHIVES, IMAGE_EXTENSIONS, MAX_PIXELS, RECORDINGS, UnreadableFile
+from app.core.image_kinds import IMAGE_FORMATS
 from app.core.pdf_engine import PDFEngine
 from app.core.pdf_text import EncryptedPdfError, render_page
+from app.reader.in_box_pictures import readable
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +30,7 @@ def preview(path: Path, pdf_engine: PDFEngine, page: int = 0) -> dict[str, Any]:
     suffix = path.suffix.lower()
     try:
         if suffix in IMAGE_EXTENSIONS:
-            with Image.open(path, formats=IMAGE_FORMATS) as image:
+            with readable(), Image.open(path, formats=IMAGE_FORMATS) as image:
                 if image.width * image.height > MAX_PIXELS:
                     raise UnreadableFile("too_large", "The picture is too large to show.")
                 image.draft("RGB", (MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))  # JPEG can unpack smaller.

@@ -13,7 +13,7 @@ import socket
 import sys
 import threading
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Iterator
@@ -26,6 +26,8 @@ from app.core.automation import AutomationClaimConflict
 from app.core.confirmation import ConfirmationRequired, confirmation_id
 from app.core.errors import (
     ChatBusy,
+    CloudModel,
+    ConversationChanged,
     DiskFull,
     ModelBusy,
     ModelLoadFailed,
@@ -33,8 +35,11 @@ from app.core.errors import (
     NoConnection,
     NotAModel,
     RuntimeUnavailable,
+    TooManyEdits,
     VisionUnavailable,
 )
+from app.core.file_types import UnreadableFile
+from app.core.lending import Lending
 from app.core.logging_config import configure_logging
 from app.core.orchestrator import Orchestrator
 from app.core.prompt_manager import is_former_prompt
@@ -47,6 +52,7 @@ from app.media.catalog import MediaProblem
 from app.media.draw import MODES
 from app.edit.steps import BadStep, check, kind
 from app.plugins.base import PluginError
+from app.reader.box import ReaderStopped
 
 # Process-wide guard: msvcrt byte-range locks are per handle, so threads in one
 # process must also be serialized before taking the interprocess lock.
@@ -77,15 +83,21 @@ def failure(exc: Exception) -> tuple[int, dict]:
         }
     if isinstance(exc, (PluginError, MediaProblem)):
         return 409, {"code": exc.code, "error": str(exc)}
+    if isinstance(exc, UnreadableFile):  # A picture for the model. Other files say in the chat what is wrong.
+        code = exc.code if isinstance(exc, ReaderStopped) else "picture_too_large" if exc.code == "too_large" else "picture_unreadable"
+        return 422, {"code": code, "error": str(exc)}
     known = (
         (CoreAPIRequestError, 400, "invalid_request"),
         (CoreAPILimitError, 429, "limit_reached"),
         (AutomationClaimConflict, 409, "automation_busy"),
         (NoChatModel, 409, "no_model"),
+        (CloudModel, 409, "cloud_model"),
         (VisionUnavailable, 409, "vision_unavailable"),
         (RuntimeUnavailable, 409, "runtime_unavailable"),
         (ModelBusy, 409, "model_busy"),
         (ChatBusy, 409, "chat_busy"),
+        (ConversationChanged, 409, "chat_changed"),
+        (TooManyEdits, 409, "too_many_edits"),
         (NoConnection, 502, "no_connection"),
         (DiskFull, 507, "disk_full"),
         (NotAModel, 415, "not_a_model"),
@@ -149,11 +161,12 @@ class CoreAPI:
     # What these refuse is something the caller sent, not a fault in Core.
     INPUT_METHODS = frozenset({
         "run_skill", "save_memory", "set_main_model", "search_files",
-        "automation_create", "automation_set_enabled", "add_and_install_model",
+        "automation_create", "automation_set_enabled", "add_and_install_model", "lend_stream",
     })
     MAX_SESSIONS = get_config().max_sessions
     MAX_CHAT_MESSAGE_CHARS = 100_000
     MAX_CHAT_ATTACHMENTS = 32
+    MAX_TITLE_CHARS = 100
     MAX_SKILL_ARGUMENT_BYTES = 512_000
 
 
@@ -162,6 +175,7 @@ class CoreAPI:
         self.data_dir = Path(data_dir).resolve() if data_dir else prepare_user_data_dir(self.project_root)
         self._ensure_data_layout()
         self.app = Orchestrator(self.project_root, data_dir=self.data_dir)
+        self.lending = Lending(self.app)
         self.app.confirmation.set_handler(self._confirmation_handler)
         # For each request thread: the approved operations, and the results of those that ran.
         self._confirmation_contexts: dict[int, tuple[set[str], dict]] = {}
@@ -383,14 +397,35 @@ class CoreAPI:
             not isinstance(item, str) or re.fullmatch(r"[0-9a-f]{64}", item) is None for item in approved
         ):
             raise CoreAPIRequestError("confirmation_ids must be a bounded list of ids from confirmation_required.")
+        conversation_id = self._chat_conversation(params)
+        replaces = None
+        if params.get("edit") is not None:
+            if attachments or mode != "auto":
+                raise CoreAPIRequestError("An edited message keeps the files and the mode it had.")
+            number, text = self._question(params["edit"])
+            if approved and self.app.conversations.is_pending(message, conversation_id):
+                text = message  # It took its place before the approval was asked for.
+            else:
+                replaces = (number, text)
+            before = self.app.file_answers.sent_with(*self.app.conversations.asked(conversation_id, number, text))
+            attachments, mode = before["attachments"], before["mode"]
         return {
             "message": message,
             "attachments": attachments,
             "mode": mode,
-            "conversation_id": self._chat_conversation(params),
+            "conversation_id": conversation_id,
             "approved": approved,
             "steps": self._edit_steps(params, attachments, mode),
+            "replaces": replaces,
         }
+
+    @staticmethod
+    def _question(value: Any) -> tuple[int, str]:
+        """Read which question of a conversation is meant: its number from zero, and its words as a check."""
+        number, text = (value.get("question"), value.get("text")) if isinstance(value, dict) else (None, None)
+        if not isinstance(number, int) or isinstance(number, bool) or number < 0 or not isinstance(text, str):
+            raise CoreAPIRequestError("Name a question by its number and its text.")
+        return number, text
 
     @staticmethod
     def _edit_steps(params: dict, attachments: list[str], mode: str) -> list[dict] | None:
@@ -426,8 +461,9 @@ class CoreAPI:
         with self._session_lock:
             chat_lock = self._session_chat_locks.setdefault(self._session_id(params), threading.Lock())
         chat = dict(chat)
-        approved = chat.pop("approved")
-        with chat_lock, self._confirmations(chat["conversation_id"], chat["message"], approved):
+        approved, replaces = chat.pop("approved"), chat.pop("replaces")
+        place = self.app.conversations.replacing(chat["conversation_id"], *replaces) if replaces else nullcontext()
+        with chat_lock, self._confirmations(chat["conversation_id"], chat["message"], approved), place:
             yield {**chat, "resume_pending": bool(approved)}
 
     def chat_stream(self, params: dict) -> ChatStream:
@@ -440,10 +476,20 @@ class CoreAPI:
 
         def generate() -> Iterator[str]:
             with self._chat_turn(params, chat) as options:
-                if not turn.stopped:  # It may have waited for the answer before it.
+                if turn.stopped:  # While it waited for the answer before it.
+                    self.app.keep_question(**options)
+                else:
                     yield from self.app.chat_stream(**options, turn=turn)
 
         return ChatStream(generate(), turn)
+
+    def _lend_status(self, params: dict) -> dict:
+        return self.lending.status()
+
+    def _lend_stream(self, params: dict) -> ChatStream:
+        """Answer the user's phone, which keeps the conversation itself."""
+        turn = Turn(guest=True)
+        return ChatStream(self.lending.stream(params.get("messages"), params.get("sampling"), turn), turn)
 
     def dispatch(self, payload: dict) -> dict | ChatStream:
         try:
@@ -490,6 +536,16 @@ class CoreAPI:
 
     def _engine_status(self, params: dict) -> dict:
         return self.app.engine_status()
+
+    def _engine_placement(self, params: dict) -> dict:
+        return {"placement": public_dict(self.app.engine_placement())}
+
+    def _model_weight(self, params: dict) -> dict:
+        return {"weight": self.app.model_weight()}
+
+    def _retry_card(self, params: dict) -> dict:
+        self.app.retry_card()
+        return {"ok": True}
 
     def _models(self, params: dict) -> dict:
         return {"models": public_dict(self.app.model_manager.installed())}
@@ -660,6 +716,8 @@ class CoreAPI:
                     {"name": str(item.get("name") or ""), "path": self._file_path(item)}
                     for item in message["files"]
                 ]
+            if message.get("versions"):
+                message["versions"] = {"at": message["versions"]["at"], "count": len(message["versions"]["others"]) + 1}
         return {
             "conversation": public_dict(current) if current else None,
             "conversation_id": conversation_id,
@@ -867,7 +925,9 @@ class CoreAPI:
         self.app.refresh_models()
         return {"ok": True}
 
-    def _delete_chat(self, params: dict) -> dict:
+    @contextmanager
+    def _idle_chat(self, params: dict) -> Iterator[tuple[str, str]]:
+        """Hold a conversation of this session that gets no answer now."""
         session_id = self._session_id(params)
         conversation_id = params.get("conversation_id")
         if not isinstance(conversation_id, str) or not conversation_id or len(conversation_id) > 128:
@@ -879,12 +939,36 @@ class CoreAPI:
         try:
             with self._session_lock:
                 self._require_owned(session_id, conversation_id)
-                self.app.delete_chat(conversation_id)
-                self._disown(session_id, conversation_id)
-            with self._confirmation_lock:
-                self._waiting_results.pop(conversation_id, None)
+                yield session_id, conversation_id
         finally:
             chat_lock.release()
+
+    def _delete_chat(self, params: dict) -> dict:
+        with self._idle_chat(params) as (session_id, conversation_id):
+            self.app.delete_chat(conversation_id)
+            self._disown(session_id, conversation_id)
+            with self._confirmation_lock:
+                self._waiting_results.pop(conversation_id, None)
+        return {"ok": True}
+
+    def _rename_chat(self, params: dict) -> dict:
+        title = params.get("title")
+        title = " ".join(title.split()) if isinstance(title, str) else ""
+        if not 0 < len(title) <= self.MAX_TITLE_CHARS:
+            raise CoreAPIRequestError(f"A title has 1 to {self.MAX_TITLE_CHARS} characters.")
+        with self._idle_chat(params) as (_, conversation_id):
+            self.app.conversations.rename(conversation_id, title)
+        return {"ok": True}
+
+    def _show_version(self, params: dict) -> dict:
+        number, text = self._question(params)
+        version = params.get("version")
+        if not isinstance(version, int) or isinstance(version, bool):
+            raise CoreAPIRequestError("A valid version is required.")
+        with self._idle_chat(params) as (_, conversation_id):
+            self.app.conversations.show_version(conversation_id, number, text, version)
+            with self._confirmation_lock:
+                self._waiting_results.pop(conversation_id, None)
         return {"ok": True}
 
     # What a request may ask for, and what answers it.
@@ -894,6 +978,9 @@ class CoreAPI:
         "storage": _storage,
         "runtime_health": _runtime_health,
         "engine_status": _engine_status,
+        "engine_placement": _engine_placement,
+        "model_weight": _model_weight,
+        "retry_card": _retry_card,
         "models": _models,
         "main_model": _main_model,
         "memory": _memory,
@@ -913,6 +1000,8 @@ class CoreAPI:
         "select_chat": _select_chat,
         "current_chat": _current_chat,
         "delete_chat": _delete_chat,
+        "rename_chat": _rename_chat,
+        "show_version": _show_version,
         "delegation_specs": _delegation_specs,
         "capability_specs": _capability_specs,
         "automations": _automations,
@@ -945,6 +1034,8 @@ class CoreAPI:
         "chat": _chat,
         "attachment_preview": _attachment_preview,
         "chat_stream": chat_stream,
+        "lend_status": _lend_status,
+        "lend_stream": _lend_stream,
         "refresh_models": _refresh_models,
     }
 
@@ -981,7 +1072,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, RecursionError) as exc:
                 raise CoreAPIRequestError("Request body must contain valid UTF-8 JSON within supported nesting limits.") from exc
             result = server.api.dispatch(payload)
-            if payload["method"] == "chat_stream":
+            if isinstance(result, ChatStream):
                 self._write_stream(result)
                 return
             self._write_json(200, result)
@@ -1082,6 +1173,15 @@ class CoreHTTPServer(ThreadingHTTPServer):
         self.token = token
 
 
+def take_token() -> str:
+    """Read the token the app gave Core, and take it out of the environment.
+
+    Every program that Core starts inherits the environment, and some of them read files
+    from strangers. With the token they could use the whole API.
+    """
+    return os.environ.pop("DARLLM_CORE_TOKEN", "")
+
+
 def run_server(project_root: Path, host: str, port: int, token: str, ready_file: Path | None = None, data_dir: Path | None = None) -> None:
     host = str(_loopback_address(host))
     api = CoreAPI(project_root, data_dir=data_dir)
@@ -1137,7 +1237,7 @@ def main() -> int:
     parser.add_argument("--ready-file", type=Path)
     parser.add_argument("--data-dir", type=Path)
     args = parser.parse_args()
-    token = os.environ.get("DARLLM_CORE_TOKEN", "")
+    token = take_token()
     if len(token) < 32:
         raise SystemExit("DARLLM_CORE_TOKEN must be at least 32 characters.")
     run_server(Path(__file__).resolve().parents[2], args.host, args.port, token, args.ready_file, args.data_dir)

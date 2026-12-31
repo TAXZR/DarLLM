@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
-
 from app.core.file_types import IMAGE_EXTENSIONS
 from app.core.managed_files import ManagedFiles
+from app.reader.box import stopped
+from app.reader.client import ask
 
 
 class ImageManager(ManagedFiles):
@@ -31,22 +31,20 @@ class ImageManager(ManagedFiles):
             raise FileNotFoundError(f'Image does not exist: {source}')
         if source.suffix.lower() not in self.SUPPORTED:
             raise ValueError(f'Unsupported image format: {source.suffix}')
-        with Image.open(source) as image:
-            return {
-                'path': str(source),
-                'name': source.name,
-                'format': image.format,
-                'width': image.width,
-                'height': image.height,
-                'mode': image.mode,
-                'frames': getattr(image, 'n_frames', 1),
-                'animated': bool(getattr(image, 'n_frames', 1) > 1),
-                'size_bytes': source.stat().st_size,
+        found = ask("about_picture", [source])
+        try:
+            # A file could have taken the reader over, so only what is expected comes in.
+            known = {
+                "format": str(found["format"])[:20], "width": int(found["width"]), "height": int(found["height"]),
+                "mode": str(found["mode"])[:20], "frames": int(found["frames"]), "animated": bool(found["animated"]),
             }
+        except (KeyError, TypeError, ValueError) as exc:
+            raise stopped("reader_crashed") from exc
+        return {**known, "path": str(source), "name": source.name, "size_bytes": source.stat().st_size}
 
     def ingest(self, path: str | Path) -> dict[str, Any]:
         info = self.inspect(path)
-        return self._add(Path(info["path"]), lambda copy, digest: {**info, "id": digest, "path": str(copy), "sha256": digest})
+        return self._add(Path(path).expanduser().resolve(), lambda copy, digest: {**info, "id": digest, "path": str(copy), "sha256": digest})
 
     def list_images(self) -> list[dict[str, Any]]:
         return self._records()

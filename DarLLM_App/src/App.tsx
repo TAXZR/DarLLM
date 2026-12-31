@@ -9,8 +9,10 @@ import { useFollowScroll } from './chat/useFollowScroll'
 import { core, type Attachment, type ChatMode, type EditStep, type MediaKind, type MediaStatus } from './core'
 import { Home, SUGGESTIONS_OFF, useSuggestions } from './Home'
 import { Icon } from './Icon'
+import { ReportWindow } from './Report'
 import { Settings } from './Settings'
 import { Models } from './Models'
+import { FellBack, shortPlace, usePlacement } from './Placement'
 import { Plugins } from './Plugins'
 import { Sidebar, type Screen } from './Sidebar'
 import { Agree, AGREED, hasAgreed } from './Terms'
@@ -19,8 +21,11 @@ import { useCalm, useTheme, type Colour } from './theme'
 import { useCoreStatus } from './useCoreStatus'
 import { UpdateWindow } from './Updates'
 import { useLeaving } from './useLeaving'
+import { useReport } from './useReport'
 import { UPDATE_CLOSED, UPDATES_OFF, useUpdate } from './useUpdate'
 import { useWeb } from './useWeb'
+import { NEWS_SEEN, NewsWindow, useNews } from './WhatsNew'
+import { Heavy, useCrawl, useWeight, WEIGHT_CLOSED } from './Weight'
 
 /** Where it is stored that the user closed the note about having no model. */
 const NO_MODEL_CLOSED = 'no_model.closed'
@@ -49,12 +54,15 @@ function Main() {
   const suggestions = useSuggestions()
   /** What must survive that the app closes and opens again. */
   const kept = useCallback(() => {
-    const stored = ['theme', NO_MODEL_CLOSED, UPDATES_OFF, UPDATE_CLOSED, SUGGESTIONS_OFF, AGREED].map((key) => [key, localStorage.getItem(key) ?? ''])
+    const stored = ['theme', NO_MODEL_CLOSED, UPDATES_OFF, UPDATE_CLOSED, SUGGESTIONS_OFF, WEIGHT_CLOSED, AGREED, NEWS_SEEN].map((key) => [key, localStorage.getItem(key) ?? ''])
     return { ...Object.fromEntries(stored), [DRAFT]: draft.current }
   }, [])
   const restartWithIcon = useCallback((icon: Colour) => core.restartWithIcon(icon, kept()), [kept])
   const update = useUpdate(kept)
   const [updating, setUpdating] = useState(false)
+  const whatsNew = useNews()
+  const report = useReport()
+  const [reporting, setReporting] = useState(false)
   const { status, running, restart, recheck, markLost } = useCoreStatus(core)
   const ready = status.state === 'ready'
   const engine = ready ? status.engine : undefined
@@ -68,15 +76,18 @@ function Main() {
     if (engine === 'ready') closeNoModel(false)
   }, [engine, closeNoModel])
   const chat = useChat(core, running)
-  const { box, content, follow } = useFollowScroll(calm, !chat.messages.length)
+  const { box, content, follow, stay } = useFollowScroll(calm, !chat.messages.length)
   const [menu, setMenu] = useState(false)
   const [viewed, setViewed] = useState<Attachment | null>(null)
   const [screen, setScreen] = useState<Screen>('chat')
   /** Whose steps the panel holds. They stay while it slides shut. */
   const [panel, setPanel] = useState<{ id?: number; open: boolean }>({ open: false })
-  const { send, messages, currentId, view } = chat
+  const { send, edit, showVersion, messages, currentId, view } = chat
   const [media, setMedia] = useState<MediaStatus | null>(null)
   const web = useWeb(ready)
+  const { placement, look: lookAtPlace, retry: retryCard } = usePlacement(ready, messages.at(-1)?.status)
+  const { weight, look: weigh } = useWeight(ready, ready ? status.model : null, screen === 'models')
+  const crawled = useCrawl(messages.at(-1), core.phone || !!weight, !!placement)
   const { speech, read, stop: hush } = useSpeech(core)
   /** The kind of model that the user is missing. */
   const [wanted, setWanted] = useState<MediaKind | undefined>()
@@ -89,8 +100,8 @@ function Main() {
     if (ready && !core.phone) void loadMedia()
   }, [ready, loadMedia])
   const modelsChanged = useCallback(async () => {
-    await Promise.all([recheck(), core.phone ? undefined : loadMedia()])
-  }, [recheck, loadMedia])
+    await Promise.all([recheck(), ...(core.phone ? [] : [loadMedia(), lookAtPlace(), weigh()])])
+  }, [recheck, loadMedia, lookAtPlace, weigh])
   const need = useCallback((kind: MediaKind) => {
     setWanted(kind)
     setScreen('models')
@@ -119,6 +130,21 @@ function Main() {
     [follow, send],
   )
 
+  const resend = useCallback(
+    (id: number, text: string) => {
+      follow()
+      void edit(id, text)
+    },
+    [follow, edit],
+  )
+  const turnTo = useCallback(
+    (id: number, version: number) => {
+      stay()
+      void showVersion(id, version)
+    },
+    [stay, showVersion],
+  )
+
   /** The screen that slides away while the new one comes in. */
   const left = useLeaving(screen, calm)
   const shutting = useLeaving(menu, calm)
@@ -133,16 +159,18 @@ function Main() {
     covered: screen !== name && screen !== 'chat',
   })
 
-  const inside = updating || menu || screen !== 'chat'
+  const inside = whatsNew.open || updating || reporting || menu || screen !== 'chat'
   useEffect(() => {
     if (!inside) return
     return core.onBack(() => {
+      if (whatsNew.open) return whatsNew.close()
       if (document.querySelector('dialog[open] .terms')) return // It closes itself.
       if (updating) setUpdating(false)
+      else if (reporting) setReporting(false)
       else if (menu) setMenu(false)
       else setScreen('chat')
     })
-  }, [inside, updating, menu])
+  }, [inside, whatsNew.open, updating, reporting, menu])
 
   const last = messages.at(-1)
   const streaming = last?.status === 'thinking' || last?.status === 'streaming'
@@ -159,7 +187,7 @@ function Main() {
     if (lost) markLost(lost)
   }, [lost, markLost])
   // The engine can close, or its last model can go, between two questions.
-  const failure = last?.error?.code
+  const failure = (last?.error ?? messages.find((m) => m.retry)?.retry?.error)?.code
   useEffect(() => {
     if (failure === 'runtime_unavailable' || failure === 'no_model') void recheck().catch(() => {})
   }, [last?.id, failure, recheck])
@@ -188,6 +216,7 @@ function Main() {
           void chat.open(id)
         }}
         onDelete={(id) => void chat.remove(id)}
+        onRename={(id, title) => void chat.rename(id, title)}
         onNew={() => {
           setMenu(false)
           setScreen('chat')
@@ -199,6 +228,13 @@ function Main() {
           setWanted(undefined)
           setScreen(name)
         }}
+        onReport={
+          core.reports &&
+          (() => {
+            setMenu(false)
+            setReporting(true)
+          })
+        }
       />
       <main className="sheet">
         <header className="top">
@@ -207,6 +243,11 @@ function Main() {
           </button>
           <b dir="auto">{screen === 'chat' ? title : ''}</b>
           {ready && status.model && <bdi className="model">{status.model}</bdi>}
+          {ready && placement && (
+            <button type="button" className="where" onClick={() => setScreen('models')} title="وين يشتغل المودل">
+              {shortPlace(placement)}
+            </button>
+          )}
         </header>
 
         {status.state === 'failed' ? (
@@ -246,6 +287,9 @@ function Main() {
           </div>
         )}
 
+        <FellBack placement={placement} shown={screen !== 'models'} calm={calm} busy={chat.busy} foldMs={FOLD_MS} onRetry={retryCard} />
+        <Heavy weight={weight} name={ready ? status.model : null} placement={placement} crawled={crawled} shown={ready && screen !== 'models'} calm={calm} foldMs={FOLD_MS} onLook={weigh} onModels={() => setScreen('models')} />
+
         {(news || newsLeaving) && (
           <div className={news ? 'fold' : 'fold out'} inert={!news}>
             <div>
@@ -267,7 +311,7 @@ function Main() {
         <div className="stage">
         {page('models').shown && ready && (
           <Page {...page('models')}>
-            <Models show={wanted} onChange={modelsChanged} onClose={() => setScreen('chat')} />
+            <Models show={wanted} placement={placement} answering={chat.busy} onRetryCard={retryCard} onChange={modelsChanged} onClose={() => setScreen('chat')} />
           </Page>
         )}
         {page('plugins').shown && ready && (
@@ -277,7 +321,7 @@ function Main() {
         )}
         {page('settings').shown && (
           <Page {...page('settings')}>
-            <Settings suggestions={suggestions} web={web} ready={ready} busy={chat.busy} colour={choice} onColour={choose} onRestart={restartWithIcon} update={update} onUpdate={() => setUpdating(true)} onClose={() => setScreen('chat')} />
+            <Settings suggestions={suggestions} web={web} ready={ready} busy={chat.busy} colour={choice} onColour={choose} onRestart={restartWithIcon} update={update} onUpdate={() => setUpdating(true)} onNews={whatsNew.show} onClose={() => setScreen('chat')} />
           </Page>
         )}
         {/* Hidden, not removed: a running answer and an unsent draft must survive. */}
@@ -291,7 +335,7 @@ function Main() {
             <div ref={content}>
               <div className={messages.length ? 'list' : 'hello'} key={view}>
               {messages.length ? (
-                messages.map((m) => <Message key={m.id} message={m} calm={calm} onAnswer={chat.answer} onView={setViewed} onSteps={toggleSteps} speech={speech?.id === m.id ? speech : undefined} onSpeak={speak} />)
+                messages.map((m) => <Message key={m.id} message={m} calm={calm} onAnswer={chat.answer} onView={setViewed} onSteps={toggleSteps} speech={speech?.id === m.id ? speech : undefined} onSpeak={speak} busy={chat.busy || !ready} onEditing={stay} onEdit={resend} onVersion={turnTo} />)
               ) : (
                 <Home conversations={suggestions.on ? chat.conversations : null} onPick={(text) => suggest.current(text)} />
               )}
@@ -310,6 +354,8 @@ function Main() {
         </div>
       </main>
       {updating && <UpdateWindow update={update} busy={chat.busy} onClose={() => setUpdating(false)} />}
+      {whatsNew.open && <NewsWindow onClose={whatsNew.close} />}
+      {reporting && <ReportWindow report={report} onClose={() => setReporting(false)} />}
       {viewed && <Viewer key={viewed.path} file={viewed} onClose={() => setViewed(null)} />}
     </div>
   )

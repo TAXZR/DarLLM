@@ -7,10 +7,11 @@ from pathlib import Path
 
 from app.core.config import get_config
 from app.core.logging_config import configure_logging
-from app.core_service.server import run_server
+from app.core_service.server import run_server, take_token
 
 
 def main() -> int:
+    token = take_token()  # First of all, before any program can be started.
     config = get_config()
     parser = argparse.ArgumentParser(description="DarLLM Core service")
     parser.add_argument("--host", default=config.host)
@@ -25,10 +26,8 @@ def main() -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     log_root = data_dir
     configure_logging(log_root)
-    token = os.environ.get("DARLLM_CORE_TOKEN", "")
     if len(token) < 32:
         token = secrets.token_urlsafe(48)
-        os.environ["DARLLM_CORE_TOKEN"] = token
     run_server(Path(__file__).resolve().parent.parent, args.host, args.port, token, args.ready_file, data_dir)
     return 0
 

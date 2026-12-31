@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { core, type Attachment, type ConfirmationRequest, type CoreError, type Preview } from '../core'
 import { Icon } from '../Icon'
 import { fileKind } from '../files'
@@ -113,6 +113,160 @@ interface Props {
   speech?: Speech
   /** Reads the message aloud, or stops. */
   onSpeak: (id: number, text: string) => void
+  /** An answer is on its way, so nothing before it can change now. */
+  busy: boolean
+  /** The words of a question are open, so the conversation must not glide away from them. */
+  onEditing: () => void
+  /** Sends a question again with other words. */
+  onEdit: (id: number, text: string) => void
+  /** Shows another version of an edited question. */
+  onVersion: (id: number, version: number) => void
+}
+
+/** Copies the whole answer as it was written, so tables, code and formulas survive in what reads Markdown. */
+function Copy({ text }: { text: string }) {
+  const [state, setState] = useState<'done' | 'failed' | null>(null)
+  useEffect(() => {
+    if (!state) return
+    const timer = setTimeout(() => setState(null), 2000)
+    return () => clearTimeout(timer)
+  }, [state])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text.trim())
+      setState('done')
+    } catch {
+      setState('failed')
+    }
+  }
+  return (
+    <>
+      <button type="button" className="ib" onClick={() => void copy()} aria-label="انسخ الرد" title="انسخ الرد">
+        <Icon name={state === 'done' ? 'done' : 'copy'} />
+      </button>
+      <span className="muted" role="status">
+        {state === 'done' && 'انتسخ'}
+        {state === 'failed' && 'ما قدرت أنسخه. ظلل الكلام وانسخه بنفسك.'}
+      </span>
+    </>
+  )
+}
+
+function EditBox({ message, busy, onEditing, onEdit, onClose }: Pick<Props, 'message' | 'busy' | 'onEditing' | 'onEdit'> & { onClose: () => void }) {
+  const [text, setText] = useState(message.retry?.text ?? message.text)
+  const field = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const el = field.current!
+    onEditing()
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  }, [onEditing])
+  const ready = !busy && text.trim() !== ''
+  const submit = () => {
+    if (!ready) return
+    onClose()
+    onEdit(message.id, text)
+  }
+  return (
+    <form
+      className="edit"
+      aria-label="تعديل الرسالة"
+      onSubmit={(event) => {
+        event.preventDefault()
+        submit()
+      }}
+    >
+      <textarea
+        ref={field}
+        className="memo"
+        dir="auto"
+        rows={Math.min(8, text.split('\n').length + Math.floor(text.length / 60))}
+        maxLength={100_000}
+        aria-label="نص الرسالة"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Escape') onClose()
+          // As in the message box: a phone's keyboard has no Shift+Enter.
+          if (event.key === 'Enter' && !core.phone && !event.shiftKey) {
+            event.preventDefault()
+            submit()
+          }
+        }}
+      />
+      {message.retry && (
+        <p className="fail" role="alert">
+          {explain(message.retry.error)}
+        </p>
+      )}
+      <p className="muted">
+        {message.unsent
+          ? 'أرسلها من جديد مثل ما هي، أو بعد ما تعدلها.'
+          : 'يجيك رد جديد من هنا، والكلام القديم ما يروح: ترجع له بالسهمين تحت الرسالة.'}
+      </p>
+      <div className="btns">
+        <button type="submit" className="pri" disabled={!ready}>
+          أرسل
+        </button>
+        <button type="button" className="sec" onClick={onClose}>
+          الغ
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function UserMessage({ message, busy, onView, onEditing, onEdit, onVersion }: Props) {
+  const [editing, setEditing] = useState(!!message.retry)
+  if (editing) return <EditBox message={message} busy={busy} onEditing={onEditing} onEdit={onEdit} onClose={() => setEditing(false)} />
+  const { versions } = message
+  const turn = (by: 1 | -1, label: string) => (
+    <button
+      type="button"
+      className="ib"
+      disabled={busy || versions!.at + by < 0 || versions!.at + by >= versions!.count}
+      onClick={() => onVersion(message.id, versions!.at + by)}
+      aria-label={label}
+      title={label}
+    >
+      <Icon name={by < 0 ? 'before' : 'after'} />
+    </button>
+  )
+  return (
+    <div className="mine">
+      <div>
+        <article className="us">
+          <p dir={textDirection(message.text)}>{message.text}</p>
+          {!!message.attachments?.length && (
+            <p className="files">
+              {message.attachments.map((file, index) =>
+                file.path ? (
+                  <button type="button" key={index} onClick={() => onView(file)} title="اعرض الملف">
+                    <bdi>{file.name}</bdi>
+                  </button>
+                ) : (
+                  <bdi key={index}>{file.name}</bdi>
+                ),
+              )}
+            </p>
+          )}
+        </article>
+        <button type="button" className="ib pen" disabled={busy} onClick={() => setEditing(true)} aria-label="عدل الرسالة" title="عدل الرسالة">
+          <Icon name="pen" />
+        </button>
+      </div>
+      {versions && versions.count > 1 && (
+        <div className="turns" role="group" aria-label="تنقل بين تعديلات الرسالة">
+          {turn(-1, 'النسخة اللي قبل')}
+          <span>
+            {versions.at + 1} من {versions.count}
+          </span>
+          {turn(1, 'النسخة اللي بعد')}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function AssistantMessage({ message, calm, onAnswer, onView, onSteps, speech, onSpeak }: Props) {
@@ -143,9 +297,19 @@ function AssistantMessage({ message, calm, onAnswer, onView, onSteps, speech, on
             <i />
           </div>
           {progress && <p className="muted">{progress}</p>}
+          {message.progress?.stage === 'wait_phone' && core.phones && (
+            <button type="button" className="sec" onClick={() => void core.phones!.stop().catch(() => {})}>
+              وقف رد الجوال
+            </button>
+          )}
         </>
       )}
       {visible.trim() !== '' && <Markdown text={visible} live={!settled} />}
+      {message.unread?.map((file, index) => (
+        <p key={index} className="fail" role="alert">
+          <bdi>{file.name}</bdi>: {explain({ code: file.code, message: '' })}
+        </p>
+      ))}
       {message.web && !live && visible.trim() !== '' && <WebNote web={message.web} />}
       {message.attachments?.map((file) => <Result key={file.path} file={file} onView={onView} />)}
       {message.status === 'confirm' && message.confirm && (
@@ -159,17 +323,20 @@ function AssistantMessage({ message, calm, onAnswer, onView, onSteps, speech, on
           {explain(message.error)}
         </p>
       )}
-      {(message.status === 'done' || message.status === 'stopped') && message.text.trim() !== '' && !message.attachments?.length && !core.phone && (
+      {(message.status === 'done' || message.status === 'stopped') && message.text.trim() !== '' && !message.attachments?.length && (
         <div className="acts">
-          <button
-            type="button"
-            className="ib"
-            onClick={() => onSpeak(message.id, message.text)}
-            aria-label={heard ? 'وقف القراءة' : 'اقرأه بصوت'}
-            title={heard ? 'وقف القراءة' : 'اقرأه بصوت'}
-          >
-            <Icon name={heard ? 'stop' : 'sound'} />
-          </button>
+          {!core.phone && (
+            <button
+              type="button"
+              className="ib"
+              onClick={() => onSpeak(message.id, message.text)}
+              aria-label={heard ? 'وقف القراءة' : 'اقرأه بصوت'}
+              title={heard ? 'وقف القراءة' : 'اقرأه بصوت'}
+            >
+              <Icon name={heard ? 'stop' : 'sound'} />
+            </button>
+          )}
+          <Copy text={message.text} />
           <span className="muted" role="status">
             {speech?.state === 'loading' && 'أجهز الصوت…'}
           </span>
@@ -185,24 +352,5 @@ function AssistantMessage({ message, calm, onAnswer, onView, onSteps, speech, on
 }
 
 export const Message = memo(function Message(props: Props) {
-  const { message } = props
-  if (message.role === 'assistant') return <AssistantMessage {...props} />
-  return (
-    <article className="us">
-      <p dir={textDirection(message.text)}>{message.text}</p>
-      {!!message.attachments?.length && (
-        <p className="files">
-          {message.attachments.map((file, index) =>
-            file.path ? (
-              <button type="button" key={index} onClick={() => props.onView(file)} title="اعرض الملف">
-                <bdi>{file.name}</bdi>
-              </button>
-            ) : (
-              <bdi key={index}>{file.name}</bdi>
-            ),
-          )}
-        </p>
-      )}
-    </article>
-  )
+  return props.message.role === 'assistant' ? <AssistantMessage {...props} /> : <UserMessage {...props} />
 })

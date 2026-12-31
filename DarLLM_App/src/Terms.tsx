@@ -4,6 +4,7 @@ import { Dialog } from './Dialog'
 import { Logo } from './Logo'
 import { legalTitle, points, summary, TERMS_DATE, TERMS_VERSION, type Legal } from './terms'
 import { useTheme } from './theme'
+import { skipNewsIfFirst } from './WhatsNew'
 
 /** Where it is stored which version of the terms the user agreed to. */
 export const AGREED = 'terms.agreed'
@@ -81,6 +82,7 @@ export function Agree({ onAgree }: { onAgree: () => void }) {
           type="button"
           className="pri"
           onClick={() => {
+            skipNewsIfFirst()
             localStorage.setItem(AGREED, TERMS_VERSION)
             onAgree()
           }}

@@ -9,11 +9,11 @@ from typing import Any
 
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
-from app.core.file_types import IMAGE_FORMATS, MAX_PIXELS
-from app.edit.steps import EditProblem
+from app.core.file_types import MAX_PIXELS
+from app.core.image_kinds import IMAGE_FORMATS
+from app.edit.steps import EditProblem, own_format
 
 _FORMATS = {"jpg": "JPEG", "png": "PNG", "webp": "WEBP", "avif": "AVIF", "gif": "GIF", "bmp": "BMP", "tiff": "TIFF"}
-_NAMES = {".jpeg": "jpg", ".tif": "tiff"}
 _MOVING = {"gif", "webp"}
 _LEVELS = {"light": (2560, 80), "strong": (1600, 62)}
 
@@ -46,13 +46,6 @@ def flat(image: Image.Image) -> Image.Image:
         image.paste(clear, mask=clear.getchannel("A"))
         return image
     return image if image.mode in {"RGB", "L"} else image.convert("RGB")
-
-
-def own_format(path: Path) -> str:
-    """Return the format to write when none was asked for."""
-    suffix = path.suffix.lower()
-    name = _NAMES.get(suffix, suffix[1:])
-    return name if name in _FORMATS else "jpg"
 
 
 def change(path: Path, target: Path, step: dict[str, Any]) -> tuple[int, int]:

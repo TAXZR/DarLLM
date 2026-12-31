@@ -6,6 +6,7 @@ import { Icon } from './Icon'
 import { Logo } from './Logo'
 import logo from './logo.json'
 import { Section, useAction } from './panel'
+import { PhonesSettings } from './Phones'
 import { LegalTexts } from './Terms'
 import { size } from './text'
 import { UpdateSettings } from './Updates'
@@ -212,10 +213,11 @@ interface Props extends ColoursProps {
   ready: boolean
   update: Update
   onUpdate: () => void
+  onNews: () => void
   onClose: () => void
 }
 
-export function Settings({ suggestions, web, ready, update, onUpdate, onClose, ...colours }: Props) {
+export function Settings({ suggestions, web, ready, update, onUpdate, onNews, onClose, ...colours }: Props) {
   return (
     <div className="scr">
       <div className="sets">
@@ -233,10 +235,11 @@ export function Settings({ suggestions, web, ready, update, onUpdate, onClose, .
             <MemoryForm />
             <WebSettings web={web} />
             {!core.phone && <Prompt />}
+            {core.phones && <PhonesSettings phones={core.phones} />}
             <StorageInfo />
           </>
         )}
-        <UpdateSettings update={update} onOpen={onUpdate} />
+        <UpdateSettings update={update} onOpen={onUpdate} onNews={onNews} />
         <Section title="الشروط والخصوصية">
           <LegalTexts />
         </Section>

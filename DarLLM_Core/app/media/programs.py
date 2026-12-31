@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app.core.turn import Turn
 from app.providers.llama_server import end_with_this_program
+from app.reader.box import read_lines
 
 _KEEP = 60  # The last lines, which say why it failed.
 
@@ -43,7 +44,7 @@ def run(
             process.stdin.close()
         except OSError:
             pass  # It ended already. Its lines say why.
-        for line in _lines(process):
+        for line in read_lines(process.stdout):
             lines.append(line)
             if on_line:
                 on_line(line)
@@ -55,15 +56,3 @@ def run(
         process.stdout.close()
     turn.check()
     return code, "\n".join(lines)
-
-
-def _lines(process: subprocess.Popen):
-    """Yield what it writes line by line. Progress ends in a carriage return, not in a new line."""
-    left = b""
-    while data := process.stdout.read1(4096):
-        *whole, left = (left + data).replace(b"\r", b"\n").split(b"\n")
-        for line in whole:
-            if line.strip():
-                yield line.decode("utf-8", errors="replace").rstrip()
-    if left.strip():
-        yield left.decode("utf-8", errors="replace").rstrip()

@@ -48,7 +48,11 @@ class LocalModel:
     @property
     def parameters(self) -> int:
         """How many numbers the model learned, over all of its files. Zero when that is unknown."""
-        counts = [self.info.get("parameters"), *(read_metadata(path).get("parameters") for path in self.files[1:])]
+        try:
+            counts = [self.info.get("parameters"), *(read_metadata(path).get("parameters") for path in self.files[1:])]
+        except (OSError, InvalidGGUF) as exc:
+            logger.warning("A part of %s cannot be read: %s", self.name, exc)
+            return 0  # The other models are listed all the same, and the engine says it when this one is loaded.
         return sum(counts) if all(counts) else 0
 
     @property

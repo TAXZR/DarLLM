@@ -1,7 +1,9 @@
+import base64
 import io
 import json
 
 import pytest
+from PIL import Image
 
 from app.core.brain import MainAI
 from app.core.delegation import DelegationHub
@@ -31,7 +33,7 @@ def test_vision_transport(tmp_path, monkeypatch, stream, observation):
 
     monkeypatch.setattr("urllib.request.urlopen", transport)
     image = tmp_path / "fixture.png"
-    image.write_bytes(b"fixture")
+    Image.new("RGB", (3, 2), "green").save(image)
     history = [{"role": "assistant", "content": "previous turn"}, {"role": "user", "content": "describe"}]
     request = AIRequest("describe", attachments=[str(image)], metadata={"chat_messages": history})
 
@@ -44,7 +46,8 @@ def test_vision_transport(tmp_path, monkeypatch, stream, observation):
         assert len(payloads) == 1
         return
     assert answer() == "answer"
-    assert payloads[0]["messages"][-1]["images"] == ["Zml4dHVyZQ=="]
+    [sent] = payloads[0]["messages"][-1]["images"]
+    assert Image.open(io.BytesIO(base64.b64decode(sent))).size == (3, 2)
     messages = payloads[1]["messages"]
     assert all("images" not in message for message in messages)
     assert messages[-2] == history[0]

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { CoreError, DESKTOP_ONLY, type CoreMethod } from '../src/core/client'
+import { NEWS_VERSION } from '../src/news'
 import { TERMS_VERSION } from '../src/terms'
 
 const fake = vi.hoisted(() => ({ back: null as null | (() => void), list: {}, sent: [] as string[], asked: [] as string[] }))
@@ -40,6 +41,7 @@ vi.mock('../src/core', async (original) => ({
 
 beforeEach(async () => {
   localStorage.setItem('terms.agreed', TERMS_VERSION)
+  localStorage.setItem('news.seen', NEWS_VERSION)
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   fake.sent.length = 0
@@ -141,4 +143,16 @@ test('the privacy text leaves out what a phone does not have, and back closes on
   await act(async () => (backOfPage(), backOfText()))
   await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.getByRole('heading', { name: 'الإعدادات' })).toBeTruthy()
+})
+
+test('back closes what is new, and it does not come again', async () => {
+  cleanup()
+  localStorage.removeItem('news.seen')
+  const { App } = await import('../src/App')
+  await act(async () => void render(<App />))
+  expect(screen.getByRole('dialog', { name: 'وش الجديد' }).textContent).toContain('صورة التنبيهات')
+  await act(async () => fake.back!())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(localStorage.getItem('news.seen')).toBe(NEWS_VERSION)
+  expect(fake.back).toBeNull()
 })

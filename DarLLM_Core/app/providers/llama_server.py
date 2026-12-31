@@ -16,11 +16,13 @@ import time
 from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from app.core.errors import ModelLoadFailed, RuntimeUnavailable
 from app.core.turn import Turn
+from app.providers.llama_placement import LOG_LEVEL, Placement, PlacementLog, spilled
+from app.services.card_memory import card_memory
 
 logger = logging.getLogger(__name__)
 
@@ -45,10 +47,11 @@ class _Process:
         self.key = secrets.token_urlsafe(32)
         self.url: str | None = None
         self.lines: deque[str] = deque(maxlen=60)
+        self.placement = PlacementLog(gpu)
         command = [
             str(executable), "--model", str(loaded.model), "--host", "127.0.0.1", "--port", "0",
             "--ctx-size", str(loaded.context), "--parallel", "1", "--cache-ram", str(cache_mb),
-            "--reasoning", "off", "--no-ui", "--offline", "--log-verbosity", "3", "--log-colors", "off",
+            "--reasoning", "off", "--no-ui", "--offline", "--log-verbosity", LOG_LEVEL, "--log-colors", "off",
         ]
         if loaded.projector:
             command += ["--mmproj", str(loaded.projector)]
@@ -75,6 +78,8 @@ class _Process:
         for raw in self.process.stdout:
             line = raw.decode("utf-8", errors="replace").rstrip()
             self.lines.append(line)
+            if self.url is None:
+                self.placement.read(line)
             ready = _READY.search(line)
             if ready:
                 self.url = ready[1]
@@ -132,6 +137,21 @@ class LlamaServer:
         current = self._current
         return current.loaded if current and current.url and current.alive else None
 
+    def placement(self, *, look: bool = True) -> Placement | None:
+        """Return where the model in memory is, once it is loaded.
+
+        Without ``look`` it is only how the engine divided the model: no name of the card, and Windows is not asked.
+        """
+        current = self._current
+        place = current.placement.result() if current and current.url and current.alive else None
+        if place and not look:
+            return replace(place, card=None)
+        if place and place.card_bytes:
+            return replace(place, spilled_bytes=spilled(card_memory(current.process.pid)))
+        if place and place.held_bytes and (counted := card_memory(current.process.pid)):
+            return replace(place, held_bytes=counted[0])  # Better than what the engine expected to need.
+        return place
+
     @contextmanager
     def use(self, wanted: Loaded, turn: Turn | None = None) -> Iterator[tuple[str, str]]:
         """Yield the address and key of a server that has this model loaded.
@@ -175,6 +195,8 @@ class LlamaServer:
                     raise ModelLoadFailed(f"The built-in engine could not load this model: {cause[1] if cause else reason[-300:]}")
                 # A weak or broken graphics driver must not leave the user without an answer.
                 logger.warning("llama.cpp did not start; trying without the graphics card:\n%s", reason)
+                if turn is not None:
+                    turn.report("load_cpu", 0)
                 current = self._start(wanted, gpu=False)
         finally:
             self._starting.release()
@@ -243,6 +265,13 @@ class LlamaServer:
         """Free the memory, unless an answer still needs it."""
         with self._changed:
             if self._current and self._current.loaded.model == model and not self._users:
+                self._current.stop()
+                self._current = None
+
+    def free(self) -> None:
+        """Free the memory of any model that nobody uses, also of one that is still loading after a stop."""
+        with self._changed:
+            if self._current and not self._users:
                 self._current.stop()
                 self._current = None
 

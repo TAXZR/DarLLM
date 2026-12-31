@@ -14,15 +14,15 @@ from functools import cache
 from importlib.resources import files
 from pathlib import Path
 
-from PIL import Image, ImageOps
-
-from app.core.file_types import IMAGE_FORMATS, MAX_PIXELS
+from app.core.file_types import UnreadableFile
 from app.core.models import AIRequest
 from app.core.passages import fold
 from app.core.turn import Turn, TurnStopped
 from app.media.catalog import MediaModel, MediaProblem
 from app.media.programs import run
 from app.media.store import MediaModels
+from app.reader.box import ReaderStopped
+from app.reader.pictures import for_drawing, is_blank
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +167,15 @@ def draw(models: MediaModels, model: MediaModel, prompt: str, shape: str, pictur
     """Write the picture to ``target`` as PNG."""
     with models.use(model) as (folder, engine), tempfile.TemporaryDirectory(prefix="darllm-image-") as work:
         place = Path(work)
-        source = _source(picture, place) if picture else None
+        source, proportions = None, None
+        if picture:
+            source = place / "source.png"
+            try:
+                proportions = for_drawing(Path(picture), source, _LARGEST_SOURCE, turn)
+            except ReaderStopped:
+                raise
+            except UnreadableFile as exc:
+                raise MediaProblem("picture_too_large" if exc.code == "too_large" else "image_unreadable", str(exc)) from exc
         program = engine / ("sd-cli.exe" if os.name == "nt" else "sd-cli")
         made = place / "image.png"
         nothing = place / "no-loras"
@@ -176,20 +184,30 @@ def draw(models: MediaModels, model: MediaModel, prompt: str, shape: str, pictur
             if number:
                 logger.warning("The picture failed on the graphics card. Trying the processor.")
             turn.report("draw", 0, 0)
-            width, height = _size(shape, side, source)
+            width, height = _size(shape, side, proportions)
             command = [
                 program, *model.arguments, "-W", str(width), "-H", str(height), "-s", str(secrets.randbelow(2**31)),
                 "--disable-image-metadata", *backend, *(["-r", source] if source else []), "-o", made,
                 "--lora-model-dir", nothing, "-p", _plain(prompt),
             ]
             code, said = run(command, folder, turn, engine=engine, on_line=_progress(turn))
-            if not code and made.is_file() and not _blank(made):
+            if not code and made.is_file() and not _failed(made, turn):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(made.read_bytes())
                 return
             logger.error("stable-diffusion.cpp ended with %s:\n%s", code, said)
             made.unlink(missing_ok=True)
     raise MediaProblem("image_failed", "The engine could not make this picture.")
+
+
+def _failed(made: Path, turn: Turn) -> bool:
+    """Return whether the engine wrote a picture without anything in it."""
+    try:
+        return is_blank(made, turn)
+    except ReaderStopped:
+        # The picture is there after minutes of work, and only the look at it did not succeed.
+        logger.warning("A new picture could not be looked at.", exc_info=True)
+        return False
 
 
 def _ways(program: Path, model: MediaModel) -> list[tuple[list[str], int]]:
@@ -212,34 +230,17 @@ def _has_card(program: Path) -> bool:
     return any(not name.upper().startswith("CPU") for name in names)
 
 
-def _size(shape: str, side: int, source: Path | None) -> tuple[int, int]:
+def _size(shape: str, side: int, source: tuple[int, int] | None) -> tuple[int, int]:
     if not source:
         across, down = SHAPES[shape]
         return round(side * across / 64) * 64, round(side * down / 64) * 64
-    with Image.open(source) as image:
-        relation = min(2.0, max(0.5, image.width / image.height))
+    relation = min(2.0, max(0.5, source[0] / source[1]))
     # Models take multiples of 64. Of the sizes with about the same area, the one whose
     # proportions are nearest keeps the picture from being stretched.
     steps = range(64, side * 2 + 1, 64)
     sizes = [(w, h) for w in steps for h in steps if 0.8 <= w * h / side**2 <= 1.1]
     return min(sizes, key=lambda size: (
         round(abs(math.log(size[0] / size[1] / relation)), 3), abs(size[0] * size[1] - side**2)))
-
-
-def _source(picture: str, place: Path) -> Path:
-    with Image.open(picture, formats=IMAGE_FORMATS) as image:
-        if image.width * image.height > MAX_PIXELS:
-            raise MediaProblem("image_files", "The picture is too large.")
-        upright = ImageOps.exif_transpose(image).convert("RGB")
-    upright.thumbnail((_LARGEST_SOURCE, _LARGEST_SOURCE))
-    upright.save(place / "source.png")
-    return place / "source.png"
-
-
-def _blank(path: Path) -> bool:
-    """Some graphics drivers fail without an error and leave a picture of one color."""
-    with Image.open(path) as image:
-        return all(low == high for low, high in image.convert("RGB").getextrema())
 
 
 def _progress(turn: Turn) -> Callable[[str], None]:

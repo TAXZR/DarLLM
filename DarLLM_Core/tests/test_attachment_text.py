@@ -11,7 +11,8 @@ from pypdf import PdfWriter
 
 from app.core import attachment_preview, office_text
 from app.core.attachment_preview import preview
-from app.core.attachment_text import TRUNCATED, fit_files, read_files, read_text, with_files
+from app.core.attachment_text import TRUNCATED, fit_files, read_files, with_files
+from app.core.file_text import read_text
 from app.core.config import get_config
 from app.core.conversations import ConversationManager
 from app.core.models import AIResponse

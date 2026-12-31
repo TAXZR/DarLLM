@@ -16,6 +16,8 @@ pub const MAX_ANSWER: usize = 1536;
 pub const ROOM: usize = CONTEXT - MAX_ANSWER - 256;
 
 const BASE: &str = include_str!("base_prompt.md");
+/// Its words about where the model is.
+const HERE: &str = "runs on the user's own phone";
 
 /// What the model is. Without it a model makes something up, or says that it is a secret.
 pub fn about(model: &Model, parameters: Option<u64>) -> String {
@@ -27,8 +29,17 @@ pub fn about(model: &Model, parameters: Option<u64>) -> String {
     format!("The model behind you is {} from {}{size}. Tell the user when they ask.", model.name, model.maker)
 }
 
+/// What the paired computer's model reads instead. The computer adds which model it is.
+pub fn on_the_computer(memory: &Memory) -> String {
+    let base = BASE.trim().replacen(HERE, "runs on the user's own computer, while they write to you from their phone", 1);
+    with_facts(base, memory)
+}
+
 pub fn system(about: &str, memory: &Memory) -> String {
-    let text = format!("{}\n\n{about}", BASE.trim());
+    with_facts(format!("{}\n\n{about}", BASE.trim()), memory)
+}
+
+fn with_facts(text: String, memory: &Memory) -> String {
     match facts(memory) {
         facts if facts.is_empty() => text,
         facts => format!("{text}\n\nWhat the user wants you to know about them:\n{facts}"),
@@ -56,7 +67,7 @@ pub fn facts(memory: &Memory) -> String {
 pub fn own_name(message: &str) -> &'static str {
     if asks_for_name(message) {
         "\n\nThe user asks about your name. It is DarLLM. In Arabic, say: اسمي DarLLM. \"Dar\" is Arabic for home (بيت), \
-         because you run on the user's own phone, and LLM stands for large language model."
+         because you run on the user's own device, and LLM stands for large language model."
     } else {
         ""
     }
@@ -164,6 +175,12 @@ pub fn fit(system: &str, turns: &[Turn], room: usize) -> ApiResult<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_computers_model_is_not_told_that_it_is_on_the_phone() {
+        let text = on_the_computer(&Memory::default());
+        assert!(BASE.contains(HERE) && !text.contains(HERE) && text.contains("own computer"));
+    }
 
     fn said(role: &str, text: &str) -> Turn {
         Turn { role: role.into(), content: text.into(), cut: false }

@@ -36,6 +36,7 @@ class WorkService : Service() {
     val open = PendingIntent.getActivity(this, 0, Intent(this, DarActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
     val notification = NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_work)
+      .setColor(AppIcon.notificationColour(this))
       .setContentTitle(getString(if (DOWNLOAD in now) R.string.work_download else R.string.work_answer))
       .setContentIntent(open)
       .setOngoing(true)

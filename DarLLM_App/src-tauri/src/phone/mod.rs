@@ -6,6 +6,7 @@
 
 mod catalog;
 mod chips;
+mod computer;
 mod device;
 mod downloads;
 mod engine;
@@ -16,7 +17,7 @@ mod search;
 mod store;
 mod web;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
@@ -24,10 +25,12 @@ use tokio::sync::{oneshot, OnceCell};
 
 use crate::error::{ApiError, ApiResult};
 use catalog::{Model, Shelf};
+use computer::Computer;
 pub use device::Names;
 use device::Power;
 use downloads::Downloads;
 use engine::Engine;
+pub use store::Question;
 use store::{Conversations, Settings, Turn};
 
 /// Work that must go on while another app is on the screen.
@@ -42,6 +45,16 @@ pub type OnWork = Arc<dyn Fn(Work, bool) + Send + Sync>;
 
 /// Asks Android what the chip and the graphics are called. Called only after the user agreed.
 pub type AskNames = Arc<dyn Fn() -> Names + Send + Sync>;
+
+/// Asks Android whether DarLLM may reach the home network, and the user when it was not asked yet.
+/// It answers only once they did.
+pub type MayReach = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Who answers.
+enum Mind {
+    Phone { path: PathBuf, threads: usize },
+    Computer(Computer),
+}
 
 /// Work that is reported as ended however it ends.
 struct Working(OnWork, Work);
@@ -94,6 +107,7 @@ pub struct Phone {
     searcher: (reqwest::Client, String),
     on_work: OnWork,
     ask_names: AskNames,
+    may_reach: MayReach,
     names: OnceLock<Names>,
     /// Set once the processor was measured since the app opened.
     measured: OnceCell<()>,
@@ -105,7 +119,7 @@ fn text(params: &Value, name: &str) -> String {
 
 impl Phone {
     /// `data` belongs to the app alone. `engine` is the folder with the llama.cpp files.
-    pub fn new(data: PathBuf, engine: PathBuf, on_work: OnWork, ask_names: AskNames) -> ApiResult<Self> {
+    pub fn new(data: PathBuf, engine: PathBuf, on_work: OnWork, ask_names: AskNames, may_reach: MayReach) -> ApiResult<Self> {
         let web = web_client()?;
         let searcher = (web::client(client_builder())?, web::ADDRESS.to_owned());
         std::fs::create_dir_all(&data)?;
@@ -122,6 +136,7 @@ impl Phone {
             searcher,
             on_work,
             ask_names,
+            may_reach,
             names: OnceLock::new(),
             measured: OnceCell::new(),
             data,
@@ -132,17 +147,22 @@ impl Phone {
         Ok(match method {
             "health" | "refresh_models" => json!({ "ok": true }),
             "engine_status" => {
-                let model = self.main_model();
-                json!({
-                    "state": if model.is_some() { "ready" } else { "no_model" },
-                    "model": model.map(|m| m.name),
-                })
+                let model = self.computer().map(|c| c.shown_with_place()).or_else(|| self.main_model().map(|m| m.name));
+                json!({ "state": if model.is_some() { "ready" } else { "no_model" }, "model": model })
             }
-            "models" => json!({ "models": self.shelf.installed().iter().map(|m| self.info(m)).collect::<Vec<_>>() }),
-            "main_model" => json!({ "model": self.main_model().map(|m| self.info(&m)) }),
+            "models" => {
+                let computer = self.settings.get().computer;
+                let here = self.shelf.installed();
+                json!({ "models": computer.iter().map(lent).chain(here.iter().map(|m| self.info(m))).collect::<Vec<_>>() })
+            }
+            "main_model" => {
+                json!({ "model": self.computer().as_ref().map(lent).or_else(|| self.main_model().map(|m| self.info(&m))) })
+            }
             "set_main_model" => {
                 let id = text(&params, "model_id");
-                self.installed(&id)?;
+                if id != computer::ID || self.settings.get().computer.is_none() {
+                    self.installed(&id)?;
+                }
                 self.settings.update(|s| s.main_model = Some(id))?;
                 json!({ "ok": true })
             }
@@ -200,14 +220,21 @@ impl Phone {
             "new_chat" => json!({ "conversation_id": self.conversations.create()? }),
             "conversations" => json!({ "conversations": self.conversations.list() }),
             "current_chat" => json!({ "conversation": self.conversations.get(&text(&params, "conversation_id"))? }),
-            "delete_chat" => {
+            "delete_chat" | "rename_chat" | "show_version" => {
                 let id = text(&params, "conversation_id");
-                // Held until it is deleted, so that no answer starts in between.
+                // Held until it is done, so that no answer starts in between.
                 let answering = self.answering.lock().unwrap();
                 if answering.contains(&id) {
                     return Err(ApiError::new("chat_busy", "This conversation is getting an answer now."));
                 }
-                self.conversations.delete(&id)?;
+                match method {
+                    "delete_chat" => self.conversations.delete(&id)?,
+                    "rename_chat" => self.conversations.rename(&id, &text(&params, "title"))?,
+                    _ => {
+                        let version = params["version"].as_u64().unwrap_or(u64::MAX) as usize;
+                        self.conversations.show_version(&id, &serde_json::from_value(params)?, version)?;
+                    }
+                }
                 json!({ "ok": true })
             }
             _ => return Err(ApiError::new("forbidden", format!("{method} is not available on the phone."))),
@@ -215,53 +242,79 @@ impl Phone {
     }
 
     /// Answers one message. `send` gets the same lines that Core streams. `today` is the date where the user is.
+    /// With `replaces` the message is an edited one, and takes the place of an earlier question.
     pub async fn answer(
         &self,
         conversation: &str,
         message: &str,
         today: &str,
+        replaces: Option<Question>,
         send: impl Fn(Value),
         stopped: oneshot::Receiver<()>,
     ) -> ApiResult<()> {
-        let model = self.main_model().ok_or_else(|| ApiError::new("no_model", "There is no model on this phone."))?;
+        let lender = self.computer();
+        let remote = lender.is_some();
+        let model = if remote { None } else { self.main_model() };
+        if !remote && model.is_none() {
+            return Err(ApiError::new("no_model", "There is no model on this phone."));
+        }
         let _answering = Answering::start(&self.answering, conversation);
         let mut history = self.conversations.turns(conversation)?;
+        if let Some(asked) = &replaces {
+            history.truncate(self.conversations.before(conversation, asked)?);
+        }
         let hint = repeats::hint(message, &history);
         let content = message.trim().to_owned() + &hint.note;
         history.push(Turn { role: "user".into(), content, cut: false });
-        let about = prompt::about(&model, self.shelf.parameters(&model));
-        let mut system = prompt::system(&about, &self.settings.get().memory);
+        let memory = self.settings.get().memory;
+        let mut system = match &model {
+            Some(model) => prompt::system(&prompt::about(model, self.shelf.parameters(model)), &memory),
+            None => prompt::on_the_computer(&memory),
+        };
+        let room = lender.as_ref().map_or(prompt::ROOM, Computer::room);
         if !["question", "still"].contains(&hint.kind) {
             system += prompt::own_name(message); // Otherwise it is above, and it would only be told again.
         }
+        // The computer's model has room of its own, so it is not the phone's that is too small.
+        let told = |error: ApiError| match error.code.as_str() {
+            "prompt_too_long" if remote => ApiError::new("computer_too_long", error.message),
+            _ => error,
+        };
         // Refused before it is stored when it can never fit.
-        let mut messages = prompt::fit(&system, &history, prompt::ROOM)?;
-        self.conversations.add(conversation, "user", message.trim(), false)?;
+        let mut messages = prompt::fit(&system, &history, room).map_err(told)?;
+        self.conversations.ask(conversation, message.trim(), replaces.as_ref())?;
 
         let _working = Working::start(&self.on_work, Work::Answer);
         let answer = Mutex::new(String::new());
         let web = Mutex::new(None);
         let threads = device::threads(self.settings.get().specs_allowed == Some(true));
         let work = async {
-            let path = self.shelf.path(&model);
-            if !self.engine.is_loaded(&path).await {
-                send(json!({ "progress": { "stage": "load", "done": 0, "total": 0 } }));
+            let mind = match (&model, lender) {
+                (Some(model), _) => Mind::Phone { path: self.shelf.path(model), threads },
+                (None, lender) => Mind::Computer(lender.expect("one of them answers")),
+            };
+            match &mind {
+                Mind::Phone { path, .. } if !self.engine.is_loaded(path).await => {
+                    send(json!({ "progress": { "stage": "load", "done": 0, "total": 0 } }));
+                }
+                Mind::Computer(_) => self.reach().await?,
+                Mind::Phone { .. } => {}
             }
-            if let Some(found) = self.look(&path, threads, message, today, &system, &history, &send).await? {
+            if let Some(found) = self.look(&mind, room, message, today, &system, &history, &send).await? {
                 send(json!({ "progress": { "stage": "web_done", "done": 0, "total": 0, "web": found.record } }));
                 history.last_mut().expect("the question is in it").content += &found.note;
-                messages = prompt::fit(&system, &history, prompt::ROOM)?;
+                messages = prompt::fit(&system, &history, room)?;
                 *web.lock().unwrap() = Some(found.record);
             }
             let on_text = |part: &str| {
                 answer.lock().unwrap().push_str(part);
                 send(json!({ "chunk": part }));
             };
-            match self.engine.answer(&path, threads, messages, &hint.sampling, on_text).await {
+            match self.think(&mind, messages, &hint.sampling, &send, on_text).await {
                 // Our count of tokens is an estimate, and the engine has the last word.
                 Err(error) if error.code == "prompt_too_long" => {
-                    let shorter = prompt::fit(&system, &history, prompt::ROOM / 2)?;
-                    self.engine.answer(&path, threads, shorter, &hint.sampling, on_text).await
+                    let shorter = prompt::fit(&system, &history, room / 2)?;
+                    self.think(&mind, shorter, &hint.sampling, &send, on_text).await
                 }
                 other => other,
             }
@@ -276,11 +329,94 @@ impl Phone {
             let whole = matches!(result, Some(Ok(false)));
             self.conversations.add_with(conversation, "assistant", &answer, !whole, web.into_inner().unwrap())?;
         }
-        self.learn_speed(&model)?;
+        if let Some(model) = &model {
+            self.learn_speed(model)?;
+        }
         if let Some(result) = result {
-            send(json!({ "done": true, "cut": result? }));
+            send(json!({ "done": true, "cut": result.map_err(told)? }));
         }
         Ok(())
+    }
+
+    /// Asks whoever answers. Returns whether the answer was cut at its length limit.
+    async fn think(&self, mind: &Mind, messages: Vec<Value>, sampling: &Value, send: &impl Fn(Value), on_text: impl Fn(&str)) -> ApiResult<bool> {
+        match mind {
+            Mind::Phone { path, threads } => self.engine.answer(path, *threads, messages, sampling, on_text).await,
+            Mind::Computer(computer) => {
+                let mut now = computer.clone();
+                let result = now.answer(&messages, sampling, send, on_text).await;
+                self.remember(computer, now)?;
+                result
+            }
+        }
+    }
+
+    /// Keeps where the computer was found and which model it has, unless it was paired again or forgotten meanwhile.
+    fn remember(&self, before: &Computer, now: Computer) -> ApiResult<()> {
+        if *before == now {
+            return Ok(());
+        }
+        self.settings.update(|s| {
+            if s.computer.as_ref().is_some_and(|kept| kept.same_pairing(&now)) {
+                s.computer = Some(now);
+            }
+        })
+    }
+
+    async fn reach(&self) -> ApiResult<()> {
+        let ask = self.may_reach.clone();
+        if tokio::task::spawn_blocking(move || ask()).await.unwrap_or(false) {
+            return Ok(());
+        }
+        Err(ApiError::new("computer_permission", "Android does not let DarLLM reach the home network."))
+    }
+
+    /// The paired computer, for the page. With `look` it is asked which model it has now.
+    pub async fn computer_status(&self, look: bool) -> ApiResult<Value> {
+        let mut problem = None;
+        if let (true, Some(before)) = (look, self.settings.get().computer) {
+            let mut now = before.clone();
+            let result = match self.reach().await {
+                Ok(()) => now.look().await,
+                Err(error) => Err(error),
+            };
+            self.remember(&before, now)?;
+            problem = result.err();
+        }
+        let computer = self.settings.get().computer;
+        Ok(json!({
+            "computer": computer.map(|c| json!({ "name": c.name, "model": c.model })),
+            "problem": problem,
+        }))
+    }
+
+    /// Whose code was photographed, so that the user can say whether it is theirs. A code can come from anyone,
+    /// and the computer behind it would read what they write.
+    pub async fn computer_name(&self, code: &str) -> ApiResult<String> {
+        self.reach().await?;
+        computer::name(code).await
+    }
+
+    /// Pairs with the computer whose code was photographed, and lets it answer from now on.
+    pub async fn pair_computer(&self, code: &str, phone: &str) -> ApiResult<Value> {
+        self.reach().await?;
+        let computer = computer::pair(code, phone, self.settings.get().computer.as_ref()).await?;
+        self.settings.update(|s| {
+            s.computer = Some(computer);
+            s.main_model = Some(computer::ID.into());
+        })?;
+        self.computer_status(false).await
+    }
+
+    /// Forgets it here first, so that it also works while the computer is off.
+    pub async fn forget_computer(&self) -> ApiResult<Value> {
+        let Some(mut computer) = self.settings.get().computer else { return self.computer_status(false).await };
+        self.settings.update(|s| {
+            s.computer = None;
+            s.main_model.take_if(|id| id == computer::ID);
+        })?;
+        let _ = computer.leave().await;
+        self.computer_status(false).await
     }
 
     fn web_status(&self) -> Value {
@@ -292,8 +428,8 @@ impl Phone {
     #[allow(clippy::too_many_arguments)]
     async fn look(
         &self,
-        model: &Path,
-        threads: usize,
+        mind: &Mind,
+        room: usize,
         message: &str,
         today: &str,
         system: &str,
@@ -307,7 +443,7 @@ impl Phone {
         }
         let (question, before) = history.split_last().expect("the question is in it");
         // Beside a very long memory the pages would not fit, and the message itself matters more.
-        if prompt::tokens(system) + prompt::tokens(&question.content) + web::NOTE_ROOM > prompt::ROOM {
+        if prompt::tokens(system) + prompt::tokens(&question.content) + web::NOTE_ROOM > room {
             return Ok(None);
         }
         send(json!({ "progress": { "stage": "web_plan", "done": 0, "total": 0 } }));
@@ -319,7 +455,7 @@ impl Phone {
         let said = Mutex::new(String::new());
         let brief = json!({ "max_tokens": 80, "temperature": 0.1 });
         let asked = web::plan(message, &earlier, &today);
-        self.engine.answer(model, threads, asked, &brief, |part| said.lock().unwrap().push_str(part)).await?;
+        self.think(mind, asked, &brief, send, |part| said.lock().unwrap().push_str(part)).await?;
         let queries = web::read_queries(&said.into_inner().unwrap());
         if queries.is_empty() && wish != web::Wish::Yes {
             return Ok(None);
@@ -341,6 +477,12 @@ impl Phone {
             .into_iter()
             .find(|m| m.model_id() == id)
             .ok_or_else(|| ApiError::new("not_found", "This model is not on the phone any more."))
+    }
+
+    /// The paired computer, when the user wants its model to answer.
+    fn computer(&self) -> Option<Computer> {
+        let choices = self.settings.get();
+        choices.computer.filter(|_| choices.main_model.as_deref() == Some(computer::ID))
     }
 
     /// The one the user chose, or any that is here when that one is gone.
@@ -474,6 +616,17 @@ impl Phone {
         found.extend(models);
         Ok(json!({ "models": items }))
     }
+}
+
+/// The computer's model as the list of models shows it.
+fn lent(computer: &Computer) -> Value {
+    json!({
+        "id": computer::ID,
+        "name": computer.shown(),
+        "provider": "computer",
+        "source": computer.name,
+        "capabilities": ["chat"],
+    })
 }
 
 fn web_client() -> ApiResult<reqwest::Client> {

@@ -99,7 +99,7 @@ export function UpdateWindow({ update, busy, onClose }: WindowProps) {
   )
 }
 
-export function UpdateSettings({ update, onOpen }: { update: Update; onOpen: () => void }) {
+export function UpdateSettings({ update, onOpen, onNews }: { update: Update; onOpen: () => void; onNews: () => void }) {
   const { status, auto } = update
   const { act, busy, result } = useAction()
   const [latest, setLatest] = useState(false)
@@ -125,6 +125,9 @@ export function UpdateSettings({ update, onOpen }: { update: Update; onOpen: () 
         )}
         <button type="button" className="sec" disabled={busy} onClick={() => void act(async () => setLatest(!(await update.check())?.offer))}>
           شيك الحين
+        </button>
+        <button type="button" className="sec" onClick={onNews}>
+          وش الجديد في نسختك
         </button>
       </div>
       {result}

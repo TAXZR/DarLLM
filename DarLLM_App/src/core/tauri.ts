@@ -3,6 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import { relay } from '../../src-tauri/src/report_source.json'
 import { CoreError, parseStreamLine, type Attachment, type CoreClient } from './client'
 
 function toCoreError(error: unknown): CoreError {
@@ -28,7 +29,7 @@ export const tauriClient: CoreClient = {
   phone: false,
   start: () => run('core_start'),
   call: (method, params = {}) => run('core_call', { method, params }),
-  async stream({ conversationId, message, attachments, confirmed, mode, steps }, onEvent, signal) {
+  async stream({ conversationId, message, attachments, confirmed, mode, steps, edit }, onEvent, signal) {
     if (signal.aborted) return
     const id = nextStream++
     let finished = false
@@ -47,7 +48,7 @@ export const tauriClient: CoreClient = {
     const stop = () => void invoke('chat_stop', { id })
     signal.addEventListener('abort', stop, { once: true })
     try {
-      await run('chat_stream', { id, conversationId, message, attachments, confirmed, mode, steps, today: localDay(new Date()), channel })
+      await run('chat_stream', { id, conversationId, message, attachments, confirmed, mode, steps, edit, today: localDay(new Date()), channel })
       // Channel messages can land just after the command resolves.
       for (let i = 0; i < 100 && !finished && !failure && !signal.aborted; i++) {
         await new Promise((resolve) => setTimeout(resolve, 10))
@@ -88,6 +89,15 @@ export const tauriClient: CoreClient = {
     stop: () => run('update_stop'),
     install: (kept) => run('update_install', { kept }),
   },
+  reports: relay ? { status: () => run('report_status'), send: (report) => run<number>('report_send', report) } : undefined,
+  phones: {
+    status: () => run('phones_status'),
+    turn: (on) => run('phones_turn', { on }),
+    invite: () => run('phones_invite'),
+    cancel: () => run('phones_cancel'),
+    stop: () => run('phones_stop'),
+    remove: (id) => run('phones_remove', { id }),
+  },
   onBack: () => () => {},
 }
 
@@ -97,6 +107,13 @@ export const phoneClient: CoreClient = {
   phone: true,
   canAttach: false,
   canOpen: false,
+  phones: undefined,
+  computer: {
+    status: (look) => run('computer_status', { look }),
+    name: (code) => run('computer_name', { code }),
+    pair: (code) => run('computer_pair', { code }),
+    forget: () => run('computer_forget'),
+  },
   onDrop: () => () => {},
   setWindowTheme: (_, shown, sheet) => void run('set_bars', { dark: shown === 'dark', sheet }).catch(() => {}),
   onBack(listener) {
